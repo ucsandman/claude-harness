@@ -20,6 +20,7 @@
  *   context-graph    the module graph lints clean (no cycles, no broken required edges)
  *   deps             node >= 18, git, and the interpreters settings.json hooks need
  *   jobs             (win32) scheduled tasks pointing at retired paths; a job contract artifact stale or absent FAILS
+ *   mcp-scripts      the script or executable behind every client's MCP servers exists
  *   mirror-current   the starred public mirror (claude-harness/main) is at origin/master
  */
 'use strict';
@@ -257,6 +258,44 @@ check('jobs', 'scheduled tasks do not point at retired paths, and every job cont
   return jobsCheck();
 });
 
+/**
+ * mcp-scripts: every local MCP server in every client's user-level config runs a file that exists.
+ * Checked: a command given as a path, and any script argument given as a path (or relative to `cwd`).
+ * Not checked: commands found by name (`npx`, `python`), remote servers, servers switched off, and
+ * other path arguments, which may be created on first run. opts.registry is the test seam.
+ */
+const MCP_SCRIPT = /\.(?:cjs|mjs|js|ts|py|ps1|sh|cmd|bat|exe|dll|jar)$/i;
+function mcpScriptsCheck(opts = {}) {
+  const registry = opts.registry || require('../harness/capture.cjs').loadRegistry(HOME);
+  // lstat, not existsSync: a Windows Store alias (WindowsApps/.../python.exe) runs but cannot be followed.
+  const absent = (p) => { try { fs.lstatSync(p); return false; } catch (e) { return e.code === 'ENOENT' || e.code === 'ENOTDIR'; } };
+  const lines = []; const n = { servers: 0, configs: 0, paths: 0, missing: 0, named: 0, remote: 0, off: 0 };
+  let unreadable = 0;
+  for (const t of registry) {
+    if (!t.mcpConfigFile || !fs.existsSync(t.mcpConfigFile)) continue;
+    n.configs++;
+    const data = t.mcpFormat === 'codex-toml' ? require('../harness/toml.cjs').parse(fs.readFileSync(t.mcpConfigFile, 'utf8')).data : readJSON(t.mcpConfigFile);
+    if (!data) { unreadable++; lines.push(`UNREADABLE ${t.id}: ${norm(t.mcpConfigFile)}`); continue; }
+    const servers = (t.mcpFormat === 'codex-toml' ? data.mcp_servers : t.mcpFormat === 'opencode-json' ? data.mcp : data.mcpServers) || {};
+    for (const [name, s] of Object.entries(servers)) {
+      n.servers++;
+      if (s.enabled === false || s.disabled === true) { n.off++; continue; }
+      const [command, ...args] = [].concat(s.command || [], s.args || []).map(String);
+      if (!command) { n.remote++; continue; }
+      const files = [];
+      if (/[\\/]/.test(command)) files.push(command);
+      files.push(...args.filter((a) => !a.startsWith('-') && MCP_SCRIPT.test(a)));
+      const paths = files.map(expandHome).map((f) => (path.isAbsolute(f) ? f : s.cwd ? norm(path.resolve(expandHome(s.cwd), f)) : null)).filter(Boolean);
+      if (!paths.length) { n.named++; continue; }
+      n.paths += paths.length;
+      for (const p of paths) if (absent(p)) { n.missing++; lines.push(`MISSING ${t.id}: ${name} runs ${p}`); }
+    }
+  }
+  lines.push(`${n.servers} servers in ${n.configs} config(s): ${n.paths} file path(s) checked, ${n.missing} missing; ${n.named} by name only, ${n.remote} remote, ${n.off} off`);
+  return { ok: n.missing === 0 && unreadable === 0, count: n.servers, lines };
+}
+check('mcp-scripts', 'the script behind every configured MCP server exists', () => mcpScriptsCheck());
+
 check('mirror-current', 'the starred public mirror (claude-harness/main) is at origin/master', () => {
   const git = (args, timeout) => spawnSync('git', args, { cwd: ROOT, encoding: 'utf8', timeout });
   const url = git(['config', '--get', 'remote.claude-harness.url']);
@@ -294,4 +333,4 @@ if (require.main === module) {
   process.exit(fails ? 1 : 0);
 }
 
-module.exports = { run, jobsCheck };
+module.exports = { run, jobsCheck, mcpScriptsCheck };

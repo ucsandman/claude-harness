@@ -674,6 +674,39 @@ async function run() {
     assert.ok(dead.ok === true && dead.warn === true && dead.lines.some(l => /^MISSING OldTask/.test(l)), 'a missing action target still warns, never fails: ' + dead.lines.join(' | '));
   });
 
+  // --- 8d. doctor mcp-scripts: a configured MCP server whose script is gone ---
+  // 2026-12-29: a cleanup deleted treg-mcp.py while Codex's config.toml still ran it; nothing noticed for three months.
+  await test('doctor mcp-scripts: a missing script or command path FAILS in every config format, everything else passes with its count', () => {
+    const { mcpScriptsCheck } = require('../doctor/doctor.cjs');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agnostic-reg-mcp-')).replace(/\\/g, '/');
+    const put = (name, text) => { const f = `${dir}/${name}`; fs.writeFileSync(f, text); return f; };
+    const live = put('live.py', '');
+    const gone = `${dir}/gone.py`;
+    const target = (id, file, mcpFormat) => ({ id, mcpConfigFile: file, mcpFormat });
+    const toml = put('config.toml', [
+      '[mcp_servers.live]', 'command = "python"', `args = ["${live}", "--db", "${dir}/not-created-yet.db"]`,
+      '[mcp_servers.off]', 'enabled = false', 'command = "python"', `args = ["${gone}"]`,
+      '[mcp_servers.byname]', 'command = "npx"', 'args = ["-y", "some-mcp@latest"]',
+      '[mcp_servers.remote]', 'url = "https://example.com/mcp"', ''].join('\n'));
+    const green = mcpScriptsCheck({ registry: [target('codex', toml, 'codex-toml'), target('absent', `${dir}/none.json`, 'mcpServers-json')] });
+    assert.strictEqual(green.ok, true, green.lines.join(' | '));
+    assert.deepStrictEqual(green.lines, ['4 servers in 1 config(s): 1 file path(s) checked, 0 missing; 1 by name only, 1 remote, 1 off']);
+
+    fs.appendFileSync(toml, `[mcp_servers.dead]\ncommand = "python"\nargs = ["${gone}"]\n`);
+    const json = put('claude.json', JSON.stringify({ mcpServers: { exe: { command: `${dir}/gone.exe` }, rel: { command: 'node', args: ['gone.js'], cwd: dir } } }));
+    const open = put('opencode.json', JSON.stringify({ mcp: { oc: { type: 'local', command: ['node', `${dir}/gone.mjs`] } } }));
+    const red = mcpScriptsCheck({ registry: [target('codex', toml, 'codex-toml'), target('claude', json, 'mcpServers-json'), target('opencode', open, 'opencode-json')] });
+    assert.strictEqual(red.ok, false, 'seen failing: a deleted server script must fail');
+    for (const line of [`MISSING codex: dead runs ${gone}`, `MISSING claude: exe runs ${dir}/gone.exe`, `MISSING claude: rel runs ${dir}/gone.js`, `MISSING opencode: oc runs ${dir}/gone.mjs`]) {
+      assert.ok(red.lines.includes(line), `expected "${line}" in: ${red.lines.join(' | ')}`);
+    }
+    assert.ok(!red.lines.some(l => /: off runs/.test(l)), 'a server switched off is not a failure');
+
+    const broken = mcpScriptsCheck({ registry: [target('claude', put('bad.json', '{ nope'), 'mcpServers-json')] });
+    assert.strictEqual(broken.ok, false, 'a config that cannot be read must not pass as 0 servers');
+    assert.ok(broken.lines.some(l => /^UNREADABLE claude: /.test(l)), broken.lines.join(' | '));
+  });
+
   // --- 9. capability-graph-guard: delegation flows downward only ---------------
 
   function graphEnv() {

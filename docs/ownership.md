@@ -29,4 +29,4 @@ One implementation per capability, one writer per generated file, one dependency
 
 ## What the doctor checks against this table
 
-`links` (five surfaces bound), `hook-wiring` (every registered hook resolves into this repository), `rules-drift` (each writer checks its own outputs), `claude-md` (one writer, allowed markers), `old-refs` (no retired repository named), `private-boundary` (no account home path in public code), `data-files` (no transcript-derived data tracked), `linked-leftovers`, `orphan-hooks`, `unexpected-links`, `context-graph`, `deps`, `jobs`.
+`links` (five surfaces bound), `hook-wiring` (every registered hook resolves into this repository), `rules-drift` (each writer checks its own outputs), `claude-md` (one writer, allowed markers), `old-refs` (no retired repository named), `private-boundary` (no account home path in public code), `data-files` (no transcript-derived data tracked), `linked-leftovers`, `orphan-hooks`, `unexpected-links`, `context-graph`, `deps`, `jobs`, `mcp-scripts` (no client's MCP server points at a deleted script).

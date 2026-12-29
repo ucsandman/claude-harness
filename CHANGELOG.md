@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### 2026-12-29: the doctor fails when an MCP server's script is gone
+
+- `engine/doctor/doctor.cjs`: new `mcp-scripts` check over every installed
+  client's user-level MCP config (TOML, JSON, OpenCode). A deleted script or
+  executable fails and is named with its client and server; an unreadable config
+  fails too. Servers switched off, remote, or started by name are counted, not
+  checked. Test: `engine/tests/reg-hooks.cjs` 8d.
+
 ### 2026-12-29: Codex starts without config, plugin or hook warnings
 
 - `core/port.json`: the `output-secret-watch` exclusion also matched
