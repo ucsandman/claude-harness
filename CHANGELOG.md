@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### 2026-12-29: a harness run against another home stays in that home
+
+- `engine/harness/common.cjs`: `--home <dir>` still wrote the generic system
+  card into this repository, so every `reg-harness` run replaced it with test
+  data and the doctor's `rules-drift` went red (`reg-harness` 8b.1).
+
+### 2026-12-29: ported hooks can see tool output in Gemini, Cursor and Antigravity
+
+- `engine/hooks/shim.cjs`: the wrapper passed tool inputs only, so a PostToolUse
+  hook such as `tool-output-secret-watch` ran on every result and saw none. It
+  now passes each client's output field on, and Cursor gets a hook's warning
+  back. Antigravity has no field for that, so there the alert is only logged
+  (`reg-harness` 8g).
+
 ### 2026-12-29: the doctor fails when an MCP server's script is gone
 
 - `engine/doctor/doctor.cjs`: new `mcp-scripts` check over every installed

@@ -166,6 +166,9 @@ function asciiReason(s) {
 // Payload in: client dialect -> Claude Code shape
 // ---------------------------------------------------------------------------
 
+/** The first of these that carries tool output; undefined (dropped from the JSON) before a tool has run. */
+const firstOutput = (...values) => values.find((v) => v !== undefined && v !== null && v !== '');
+
 /**
  * Returns { payload, renames } where `renames` maps a Claude tool_input key back
  * to the client's own key, so a rewriting guard's updatedInput can be handed
@@ -203,6 +206,7 @@ function translateIn(client, event, raw) {
         model: raw.model || 'cursor',
         tool_name: toolName,
         tool_input: toolInput,
+        tool_response: firstOutput(raw.tool_output, raw.output, raw.result_json, raw.error_message),
         prompt: raw.prompt,
         cursor: { event, tool_use_id: raw.tool_use_id, sandbox: raw.sandbox },
       }),
@@ -223,6 +227,7 @@ function translateIn(client, event, raw) {
         model: raw.model || 'gemini',
         tool_name: GEMINI_TOOLS[raw.tool_name] || raw.tool_name || '',
         tool_input: toolInput,
+        tool_response: firstOutput(raw.tool_response),
         prompt: raw.prompt,
         gemini: { event, tool_name: raw.tool_name },
       }),
@@ -245,6 +250,7 @@ function translateIn(client, event, raw) {
       model: raw.modelName || 'agy',
       tool_name: AGY_TOOLS[toolCall.name] || toolCall.name || '',
       tool_input: toolInput,
+      tool_response: firstOutput(raw.result, raw.error),
       agy: {
         stepIdx: raw.stepIdx, invocationNum: raw.invocationNum,
         terminationReason: raw.terminationReason, error: raw.error,
@@ -328,7 +334,7 @@ function cursorOut(event, { decision, reason, context, updatedInput }, renames) 
   if (event === 'stop' || event === 'afterAgentResponse') {
     return decision ? { followup_message: reason } : {};
   }
-  if (event === 'sessionStart') return context ? { additional_context: context } : {};
+  if (event === 'sessionStart' || event === 'postToolUse' || event === 'postToolUseFailure') return context ? { additional_context: context } : {};
   return {};
 }
 
@@ -372,7 +378,7 @@ function agyOut(event, { decision, reason, context, updatedInput }, renames) {
     if (context) out.injectSteps = [{ ephemeralMessage: String(context).slice(0, 20_000) }];
     if (decision === 'deny' && event === 'PostInvocation') out.terminationBehavior = 'force_continue';
   }
-  // PostToolUse: agy expects {} — nothing to translate.
+  // PostToolUse: agy has no field for added context, so a hook's warning stays in its own log.
   return out;
 }
 

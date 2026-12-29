@@ -56,7 +56,8 @@ function expandPath(p, home = os.homedir()) {
   let resolved = String(p).replace(/%([^%]+)%/g, (_, n) => process.env[n] || '');
   if (resolved === '~') return home;
   if (resolved.startsWith('~/') || resolved.startsWith('~\\')) return path.join(home, resolved.slice(2));
-  if (!path.isAbsolute(resolved)) return path.join(ROOT, resolved);
+  // Repo-relative targets belong to this user's run; a run against another home (--home, tests) stays inside it.
+  if (!path.isAbsolute(resolved)) return path.join(path.resolve(home) === path.resolve(os.homedir()) ? ROOT : home, resolved);
   return resolved;
 }
 

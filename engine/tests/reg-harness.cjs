@@ -834,6 +834,50 @@ section(8, 'shim wire tests', ['engine/hooks/shim.cjs'], () => {
     const out = JSON.parse(res.stdout || '{}');
     assert.deepStrictEqual(out, {}, `expected {}, got ${JSON.stringify(out)}`);
   });
+
+  // 2026-12-29: the shim passed tool inputs only, so the ported secret watch ran on every result and saw none.
+  test('8g. the tool output reaches a PostToolUse hook in every client dialect, and its warning gets back out', () => {
+    const watch = path.join(ROOT, 'engine', 'hooks', 'tool-output-secret-watch.cjs');
+    const token = 'gh' + 'p_' + 'aB3'.repeat(12);
+    const cases = [
+      ['cursor', 'postToolUse', (r) => ({ tool_name: 'Shell', tool_output: JSON.stringify({ exitCode: 0, stdout: r }) }), (o) => o.additional_context],
+      ['cursor', 'postToolUseFailure', (r) => ({ tool_name: 'Shell', error_message: r }), (o) => o.additional_context],
+      ['cursor', 'afterShellExecution', (r) => ({ command: 'x', output: r }), null],
+      ['cursor', 'afterMCPExecution', (r) => ({ tool_name: 't', result_json: JSON.stringify({ text: r }) }), null],
+      ['gemini', 'AfterTool', (r) => ({ tool_name: 'run_shell_command', tool_response: { llmContent: r, returnDisplay: r } }), (o) => o.hookSpecificOutput && o.hookSpecificOutput.additionalContext],
+      ['agy', 'PostToolUse', (r) => ({ toolCall: { name: 'run_command', args: {} }, result: r, error: '' }), null],
+      ['agy', 'PostToolUse', (r) => ({ toolCall: { name: 'run_command', args: {} }, result: '', error: r }), null],
+    ];
+    for (const [client, event, payload, warning] of cases) {
+      const run = (text) => {
+        const home = mkTmp('shim-post');
+        fs.mkdirSync(path.join(home, '.claude'));
+        const res = spawnSync(process.execPath, [shimPath, '--client', client, '--event', event, '--', 'node', watch], {
+          input: JSON.stringify(payload(text)), encoding: 'utf8', windowsHide: true, timeout: 10000,
+          env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, USERPROFILE: home, HOME: home },
+        });
+        const log = path.join(home, '.claude', 'output-secret-alerts.jsonl');
+        return { out: JSON.parse(res.stdout || '{}'), logged: fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '' };
+      };
+      const clean = run('all tests passed');
+      assert.deepStrictEqual([clean.out, clean.logged], [{}, ''], `${client} ${event}: clean output must stay silent`);
+      const leak = run(`value ${token}`);
+      assert(/github-pat/.test(leak.logged), `${client} ${event}: a token in the tool output must be logged`);
+      assert(!(JSON.stringify(leak.out) + leak.logged).includes(token), `${client} ${event}: the token itself must never be repeated`);
+      if (warning) assert(/github-pat/.test(warning(leak.out) || ''), `${client} ${event}: the agent must get the warning, got ${JSON.stringify(leak.out)}`);
+    }
+  });
+});
+
+// ── 8b. another home never writes into this repository ──
+section('8b', 'a run against another home', ['engine/harness/capture.cjs'], () => {
+  test('8b.1 every path in the registry of another home is inside that home, repo-relative targets included', () => {
+    const { loadRegistry } = require('../harness/capture.cjs');
+    const home = mkTmp('other-home');
+    const inRepo = (h) => loadRegistry(h).filter((t) => t.rulesFile && path.resolve(t.rulesFile).startsWith(ROOT + path.sep)).map((t) => t.id);
+    assert.deepStrictEqual(inRepo(home), [], 'a test or sandbox run must not overwrite the real storage/compiled');
+    assert.deepStrictEqual(inRepo(os.homedir()), ['generic'], 'the real run still writes the generic card in the repository');
+  });
 });
 
 // ── 9. CLI ─────────────────────────────────────────────────────────────────────
