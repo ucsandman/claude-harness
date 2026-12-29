@@ -48,7 +48,8 @@ const ARG_REWRITES = {
 };
 // Contracts for jobs whose action this file does not own (ARG_REWRITES) or whose artifact is a redirect target.
 const EXPECTS = {
-  NightlyMeditation: { path: '~/.claude/meditations/digests/latest-line.txt', maxAgeH: 26 },
+  // latest.html, not latest-line.txt: run-nightly.sh writes that line itself when it refuses to start.
+  NightlyMeditation: { path: '~/.claude/meditations/digests/latest.html', maxAgeH: 26 },
   'Harness Health Monthly': { path: '~/.claude/harness-health-last.txt', maxAgeH: 768 },
 };
 

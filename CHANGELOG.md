@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### 2026-12-29: the nightly meditation refuses to start on an ended login
+
+- `jobs/meditation/run-nightly.sh`: starts only when `claude auth status`
+  reports a claude.ai login that has not ended. Otherwise it starts nothing,
+  exits 1 and leaves the renewal steps for the morning board; before, the CLI
+  could fall back to a sign-in that bills a Claude Console organization.
+- `jobs/install.cjs`: the job's contract file is now `latest.html`, which only a
+  finished run writes, so a refused run stays red in the doctor (`reg-hooks` 8f).
+
 ### 2026-12-29: the doctor fails a week before the Claude login ends
 
 - `engine/doctor/doctor.cjs`: new `claude-login` check. The login ended on

@@ -65,7 +65,7 @@ silently never match.
 
 Codex drops comments when it rewrites `config.toml`, so the port recognises its
 own hooks by identity as well as by the region markers. It also reads the other
-places Codex loads hooks from, `~/.codex/hooks.json` and enabled plugins: a
+places Codex loads hooks from, Codex's own `hooks.json` and enabled plugins: a
 DashClaw hook registered there for an event the port already covers is switched
 off with `enabled = false` (trust hash kept), because two registrations claim
 the same action and block the call. Every one is listed by `npm run explain`.

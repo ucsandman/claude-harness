@@ -628,7 +628,7 @@ async function run() {
       HarnessParitySync: ['~/.claude/logs/port-daily.log', 26], ClaudeErrorLog: ['~/.claude/logs/errorlog/harvest.log', 26],
       CronwatchDaily: ['<repo>/tools/cronwatch/cronwatch.html', 26], DailyDistill: ['<repo>/storage/daily-distill.log', 26],
       OpeningMoveDigest: ['~/.claude/state/opening-move/digest.json', 26],
-      NightlyMeditation: ['~/.claude/meditations/digests/latest-line.txt', 26], 'Harness Health Monthly': ['~/.claude/harness-health-last.txt', 768],
+      NightlyMeditation: ['~/.claude/meditations/digests/latest.html', 26], 'Harness Health Monthly': ['~/.claude/harness-health-last.txt', 768],
     };
     const got = Object.fromEntries(install.contracts(TMP_HOME).map(c => [c.name, [c.path, c.maxAgeH]]));
     assert.deepStrictEqual(got, want);
@@ -743,6 +743,43 @@ async function run() {
     assert.deepStrictEqual([blind.ok, blind.warn, blind.count], [true, true, 0], 'no CLI (CI) is not a failure, and not a silent pass');
     const undated = claudeLoginCheck({ now, status: { loggedIn: true, authMethod: 'oauth_token' } });
     assert.deepStrictEqual([undated.ok, undated.warn], [true, true], 'a sign-in without an end date is reported, not failed');
+  });
+
+  // --- 8f. the nightly meditation starts only on a live claude.ai login ---
+  await test('run-nightly.sh: an ended, replaced or unreadable login starts nothing, leaves the renewal line, exits 1 and stays red in the doctor; a live one runs', () => {
+    const gitBash = 'C:/Program Files/Git/bin/bash.exe'; // plain `bash` on Windows can be WSL
+    const bash = process.platform === 'win32' && fs.existsSync(gitBash) ? gitBash : 'bash';
+    const contract = require('../../jobs/install.cjs').contracts('/h').find(c => c.name === 'NightlyMeditation');
+    const contractFile = contract.path.split('/').pop();
+    const night = (status) => {
+      const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agnostic-reg-night-')).replace(/\\/g, '/');
+      const digests = `${home}/.claude/meditations/digests`;
+      fs.mkdirSync(digests, { recursive: true });
+      fs.writeFileSync(`${home}/status.json`, status);
+      fs.writeFileSync(`${home}/claude`, [
+        '#!/usr/bin/env bash',
+        `if [ "$1" = auth ]; then cat "${home}/status.json"; exit 0; fi`,
+        `echo launched >> "${home}/launched"`,
+        `echo x > "${digests}/$(date +%F).html"; echo x > "${digests}/latest.html"; echo takeaway > "${digests}/latest-line.txt"`, ''].join('\n'));
+      fs.chmodSync(`${home}/claude`, 0o755);
+      const r = require('child_process').spawnSync(bash, [path.join(ROOT, 'jobs', 'meditation', 'run-nightly.sh').replace(/\\/g, '/')], {
+        encoding: 'utf8', timeout: 30000, windowsHide: true,
+        env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: home, CLAUDE_CONFIG_DIR: `${home}/.claude`, CLAUDE_BIN: `${home}/claude` },
+      });
+      const line = `${digests}/latest-line.txt`;
+      return { code: r.status, launched: fs.existsSync(`${home}/launched`), line: fs.existsSync(line) ? fs.readFileSync(line, 'utf8') : '', contractMet: fs.existsSync(`${digests}/${contractFile}`), err: r.stderr };
+    };
+    const status = (authMethod, days) => JSON.stringify({ loggedIn: true, authMethod, ...(days === null ? {} : { loginExpiresAt: new Date(Date.now() + days * 86400e3).toISOString() }) }, null, 2);
+    for (const [name, s] of [['live', status('claude.ai', 20)], ['live, no end date given', status('claude.ai', null)]]) {
+      const r = night(s);
+      assert.deepStrictEqual([r.code, r.launched, r.line.trim(), r.contractMet], [0, true, 'takeaway', true], `${name}: ${JSON.stringify(r)}`);
+    }
+    for (const [name, s] of [['ended', status('claude.ai', -1)], ['another sign-in took over', status('console', null)], ['unreadable', 'Error: no answer']]) {
+      const r = night(s);
+      assert.deepStrictEqual([r.code, r.launched], [1, false], `${name} must start nothing: ${JSON.stringify(r)}`);
+      assert.ok(/^\[ASK\].*claude auth login/.test(r.line), `${name}: the morning board needs the renewal steps, got ${r.line}`);
+      assert.strictEqual(r.contractMet, false, `${name}: a refused run must not refresh the file the doctor watches (${contractFile})`);
+    }
   });
 
   // --- 9. capability-graph-guard: delegation flows downward only ---------------

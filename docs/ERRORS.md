@@ -6,7 +6,7 @@
   "another execution attempt already holds this action". Removing duplicate
   tables from `config.toml` by hand changed nothing.
 - **Root cause:** three live registrations of `dashclaw_pretool.py`. Codex's
-  import from Claude (2026-11-06) wrote `~/.codex/hooks.json` with
+  import from Claude (2026-11-06) wrote Codex's own `hooks.json` with
   `--agent-id claude-code`; the DashClaw plugin's `hooks/hooks.json`, which Codex
   loads although the plugin's docs say it does not, passes no id and defaults to
   `claude-code`. Same agent id and `tool_use_id` give the same idempotency key,

@@ -65,6 +65,21 @@ LINE="$CLAUDE_HOME/meditations/digests/latest-line.txt"
 
 {
   echo "=== run $(date '+%Y-%m-%d %H:%M:%S') mode=$MODE model=$MODEL ==="
+
+  # Start only on a live claude.ai subscription login. When that login ends, the CLI falls back
+  # to the sign-in from `ant auth login`, which bills a Claude Console organization, and says so
+  # only in this log (38 launches, 2026-12-10 to 12-29; that sign-in had expired too, so all
+  # failed). Unsetting ANTHROPIC_API_KEY above does not cover it, and a model retry shares the
+  # login. The line is written because FleetBriefing7am sends no board without a fresh one, so an
+  # ended login silenced the surface that could report it. It is not the file the doctor watches
+  # (latest.html, jobs/install.cjs), so a refused run stays red there. ISO dates sort as text.
+  STATUS="$("$CLAUDE_BIN" auth status --json 2>&1 </dev/null)"
+  ENDS="$(sed -n 's/.*"loginExpiresAt": *"\([^"]*\)".*/\1/p' <<<"$STATUS")"
+  if ! grep -q '"authMethod": *"claude.ai"' <<<"$STATUS" || [[ -n "$ENDS" && "$ENDS" < "$(date -u +%FT%T)" ]]; then
+    echo "MEDITATION NOT STARTED: claude auth status does not report a live claude.ai login (ends: ${ENDS:-not given})"
+    printf '%s\n' "[ASK] The Claude login on this PC has ended or cannot be read, so the meditation did not run and other Claude night jobs are probably stopped too. 1. open PowerShell; 2. type claude auth login and press Enter; 3. click Authorize on the browser page that opens." > "$LINE"
+    exit 1
+  fi
   cd "$CLAUDE_HOME" && "${CMD[@]}"
   RC=$?
   echo "=== done rc=$RC ==="

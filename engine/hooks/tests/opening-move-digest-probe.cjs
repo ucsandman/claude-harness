@@ -134,7 +134,7 @@ try {
     const left = fs.readdirSync(stateDir(home)).filter((f) => /\.tmp$|\.lock$/.test(f));
     assert.deepStrictEqual(left, [], 'no tmp or lock file may survive the run');
     const jobRed = r.d.red.filter((x) => x.kind === 'job-stale');
-    assert.ok(jobRed.some((x) => x.text === 'NightlyMeditation: latest-line.txt missing (limit 26 h), last result ' + x.text.split('last result ')[1]), 'a temp home has no meditation artifact: ' + JSON.stringify(jobRed.map((x) => x.text)));
+    assert.ok(jobRed.some((x) => x.text === 'NightlyMeditation: latest.html missing (limit 26 h), last result ' + x.text.split('last result ')[1]), 'a temp home has no meditation artifact: ' + JSON.stringify(jobRed.map((x) => x.text)));
     assert.ok(!jobRed.some((x) => /^OpeningMoveDigest:/.test(x.text)), 'the digest does not judge its own contract');
     assert.deepStrictEqual(noLeak(r.d.red.map((x) => x.text), home), [], 'red text leaks a path, a stack or a quote');
     assert.deepStrictEqual(r.d.fixed, [], 'no repair may run from a temp home');
