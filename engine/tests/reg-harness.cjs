@@ -452,6 +452,151 @@ section(
   }
 );
 
+// ── 5b. one registration per hook when Codex rewrites its own config ─────────
+// 2026-12-29: Codex re-serialized config.toml without our region markers, so each
+// port appended another copy; its Claude import (hooks.json) and the DashClaw
+// plugin registered the same governance hook as `claude-code`. Two hooks with one
+// identity raced for one execution claim and every Codex command was blocked.
+
+section(
+  '5b',
+  'apply to codex: no duplicate registrations, one governance identity',
+  ['engine/harness/capture.cjs', 'engine/harness/apply.cjs', 'engine/harness/targets/codex.cjs'],
+  () => {
+    const capture = req('engine/harness/capture.cjs');
+    const apply = req('engine/harness/apply.cjs');
+    const { hookHash } = req('engine/harness/targets/codex.cjs')._internal;
+
+    const sourceHome = mkTmp('codex-dup-src');
+    buildClaudeHome(sourceHome);
+    const { bundle: b } = capture.capture({ from: 'claude', home: sourceHome, outDir: mkTmp('codex-dup-bundle') });
+    const GOV = 'python "~/.codex/hooks/dashclaw/dashclaw_pretool.py" --agent-id codex';
+    const port = portPolicy();
+    port.hooks.extra = { codex: { PreToolUse: [{ matcher: 'Bash|mcp__.*', hooks: [{ type: 'command', command: GOV, timeout: 3600 }] }] } };
+
+    const setup = (name) => {
+      const home = mkTmp(`codex-dup-${name}`);
+      buildCodexHome(home);
+      const codex = path.join(home, '.codex');
+      const file = path.join(codex, 'config.toml');
+      const storageDir = mkTmp(`codex-dup-${name}-storage`);
+      return {
+        codex, file,
+        read: () => fs.readFileSync(file, 'utf8'),
+        data: () => {
+          const r = tomlMod.parse(fs.readFileSync(file, 'utf8'));
+          assert.deepStrictEqual(r.warnings, []);
+          return r.data;
+        },
+        run: (p = port) => apply.apply({ bundle: b, home, port: p, to: ['codex'], storageDir, quiet: true }),
+      };
+    };
+    const handlers = (data) => Object.entries(data.hooks).filter(([e]) => e !== 'state')
+      .flatMap(([event, groups]) => groups.flatMap((g, gi) => g.hooks.map((h, hi) => ({ event, gi, hi, matcher: g.matcher, h }))));
+    // What Codex's own serializer does to the file: comments gone, literal strings, a blank line inside each group.
+    const reserialize = (text) => text.split('\n').filter((l) => !/^\s*#/.test(l))
+      .map((l) => l.replace(/^command = (".*")$/, (m, v) => `command = '${JSON.parse(v)}'`))
+      .map((l) => (/^\[\[hooks\.\w+\.hooks\]\]/.test(l) ? `\n${l}` : l)).join('\n');
+    const LABEL = { PreToolUse: 'pre_tool_use', PostToolUse: 'post_tool_use', Stop: 'stop', SessionStart: 'session_start', UserPromptSubmit: 'user_prompt_submit' };
+
+    test('5b.1 losing the region markers does not duplicate hooks or skills, over three rounds', () => {
+      const t = setup('markers');
+      t.run();
+      const baseline = handlers(t.data()).length;
+      const skills = t.data().skills.config.length;
+      assert(baseline > 5 && skills > 0, `fixture must port hooks and skills, got ${baseline}/${skills}`);
+      for (let i = 1; i <= 3; i++) {
+        fs.writeFileSync(t.file, reserialize(t.read()));
+        t.run();
+        assert.strictEqual(handlers(t.data()).length, baseline, `round ${i}: handler count`);
+        assert.strictEqual(t.data().skills.config.length, skills, `round ${i}: skills.config count`);
+      }
+      const settled = t.read();
+      t.run();
+      assert.strictEqual(t.read(), settled, 'a further port must not change a byte');
+    });
+
+    test('5b.2 a copy left by the previous port is swept even after its matcher changed', () => {
+      const t = setup('matcher');
+      t.run();
+      const baseline = handlers(t.data()).length;
+      fs.writeFileSync(t.file, reserialize(t.read()));
+      const wider = JSON.parse(JSON.stringify(port));
+      wider.hooks.extra.codex.PreToolUse[0].matcher = 'Agent|Bash|mcp__.*';
+      t.run(wider);
+      assert.strictEqual(handlers(t.data()).length, baseline);
+    });
+
+    test('5b.3 a user hook keeps its trust and disabled flag; every trust index points at its own hook', () => {
+      const t = setup('foreign');
+      const mine = { command: 'node "C:/mine/own.cjs"', timeout: 7 };
+      fs.appendFileSync(t.file, [
+        '', '[[hooks.PreToolUse]]', 'matcher = "Bash"', '[[hooks.PreToolUse.hooks]]', 'type = "command"', `command = '${mine.command}'`, 'timeout = 7', '',
+        `[hooks.state.'${t.file}:pre_tool_use:1:0']`, 'enabled = false', `trusted_hash = "${hookHash('PreToolUse', 'Bash', mine)}"`, '',
+      ].join('\n'));
+      t.run();
+      const data = t.data();
+      const all = handlers(data);
+      assert.strictEqual(all.filter((x) => x.h.command === mine.command).length, 1, 'the user hook must survive exactly once');
+      let untrusted = 0;
+      for (const x of all) {
+        const st = data.hooks.state[`${t.file}:${LABEL[x.event]}:${x.gi}:${x.hi}`];
+        if (!st) { untrusted++; continue; }
+        assert.strictEqual(st.trusted_hash, hookHash(x.event, x.matcher, x.h), `trust index ${x.event}:${x.gi}:${x.hi} must match its hook`);
+        assert.strictEqual(st.enabled, x.h.command !== mine.command, `enabled flag of ${x.h.command}`);
+      }
+      assert.strictEqual(untrusted, 1, 'only the fixture hook nobody ever trusted may lack an entry');
+      const before = t.read();
+      t.run();
+      assert.strictEqual(t.read(), before, 'second port must be a no-op');
+    });
+
+    test('5b.4 a second DashClaw identity (hooks.json, plugin) is switched off; other hooks and trust hashes stay', () => {
+      const t = setup('identity');
+      const pre = (command) => ({ matcher: 'Bash', hooks: [{ type: 'command', command }] });
+      const hooksJson = path.join(t.codex, 'hooks.json');
+      fs.writeFileSync(hooksJson, JSON.stringify({ hooks: { PreToolUse: [pre('node "C:/x/secret-guard.cjs"'), pre('python "C:/d/dashclaw_pretool.py" --agent-id claude-code')] } }));
+      const plugin = path.join(t.codex, 'plugins', 'cache', 'dashclaw-local', 'dashclaw', '1.0.0', 'hooks');
+      fs.mkdirSync(plugin, { recursive: true });
+      fs.writeFileSync(path.join(plugin, 'hooks.json'), JSON.stringify({
+        hooks: {
+          PreToolUse: [pre('node "${CLAUDE_PLUGIN_ROOT}/hooks/run_hook.cjs" dashclaw_pretool.py')],
+          SessionStart: [{ hooks: [{ type: 'command', command: 'node run_hook.cjs dashclaw_scope_sync.py' }] }],
+        },
+      }));
+      const jsonKey = `${hooksJson}:pre_tool_use:1:0`;
+      const pluginKey = 'dashclaw@dashclaw-local:hooks/hooks.json:pre_tool_use:0:0';
+      fs.appendFileSync(t.file, [
+        '', '[plugins."dashclaw@dashclaw-local"]', 'enabled = true', '',
+        `[hooks.state.'${hooksJson}:pre_tool_use:0:0']`, 'trusted_hash = "sha256:aaa"', '',
+        `[hooks.state.'${jsonKey}']`, 'trusted_hash = "sha256:bbb"', '',
+      ].join('\n'));
+      const report = t.run();
+      const state = t.data().hooks.state;
+      assert.deepStrictEqual(state[jsonKey], { enabled: false, trusted_hash: 'sha256:bbb' }, 'hooks.json governance copy: off, trust hash kept');
+      assert.strictEqual(state[pluginKey].enabled, false, 'plugin governance copy: off');
+      assert.deepStrictEqual(state[`${hooksJson}:pre_tool_use:0:0`], { trusted_hash: 'sha256:aaa' }, 'an unrelated hooks.json hook is untouched');
+      assert(!state['dashclaw@dashclaw-local:hooks/hooks.json:session_start:0:0'], 'a plugin hook with no counterpart stays on');
+      assert.strictEqual(flattenDropped(report.targets.codex).filter((d) => /second DashClaw/.test(d.reason)).length, 2, 'both must be reported');
+      const active = handlers(t.data()).filter((x) => /dashclaw_pretool/.test(x.h.command));
+      assert.strictEqual(active.length, 1);
+      assert(/--agent-id codex$/.test(active[0].h.command), 'the one left runs as codex');
+      const before = t.read();
+      t.run();
+      assert.strictEqual(t.read(), before, 'second port must be a no-op');
+    });
+
+    test('5b.5 with no governance hook of our own, the other registrations are left on', () => {
+      const t = setup('nogov');
+      fs.writeFileSync(path.join(t.codex, 'hooks.json'), JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'python dashclaw_pretool.py' }] }] } }));
+      const bare = JSON.parse(JSON.stringify(port));
+      bare.hooks.extra = {};
+      t.run(bare);
+      assert(!Object.keys(t.data().hooks.state).some((k) => /hooks\.json:pre_tool_use:0:0$/.test(k) && !k.startsWith('C:\\other')), 'governance must never drop to zero');
+    });
+  }
+);
+
 // ── 6. apply to gemini, cursor, generic (windsurf) ───────────────────────────
 
 section(
@@ -692,9 +837,10 @@ section(9, 'CLI', ['engine/harness/cli.cjs', 'engine/harness/sources/claude.cjs'
   buildClaudeHome(home);
   buildCodexHome(home);
   const storageDir = mkTmp('cli-storage');
+  const bundleDir = mkTmp('cli-bundle'); // the default is the operator's real <repo>/harness bundle
 
   function runCli(args) {
-    return spawnSync(process.execPath, [cliPath, ...args], { cwd: ROOT, encoding: 'utf8', windowsHide: true, timeout: 20000 });
+    return spawnSync(process.execPath, [cliPath, ...args, '--bundle', bundleDir], { cwd: ROOT, encoding: 'utf8', windowsHide: true, timeout: 20000 });
   }
 
   test('9a. port applies and exits 0, printing a table line per applied target', () => {

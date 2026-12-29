@@ -1,5 +1,29 @@
 # Errors and lessons
 
+## 2026-12-29 - Codex could not run any command: two DashClaw hooks claimed the same action
+
+- **Symptom:** every Codex command, read-only ones included, was blocked with
+  "another execution attempt already holds this action". Removing duplicate
+  tables from `config.toml` by hand changed nothing.
+- **Root cause:** three live registrations of `dashclaw_pretool.py`. Codex's
+  import from Claude (2026-11-06) wrote `~/.codex/hooks.json` with
+  `--agent-id claude-code`; the DashClaw plugin's `hooks/hooks.json`, which Codex
+  loads although the plugin's docs say it does not, passes no id and defaults to
+  `claude-code`. Same agent id and `tool_use_id` give the same idempotency key,
+  so both hooks claimed one action and the loser blocked. The `codex` hook in
+  `config.toml` was an August copy that predates execution claims.
+- **Why it kept growing:** Codex re-serializes `config.toml` without comments,
+  so our region markers vanish and the port took its own old output for user
+  content: 118 hook registrations where 42 were distinct.
+- **Fix:** `targets/codex.cjs` owns a hook by its identity, not by the markers;
+  switches off (never deletes) other DashClaw registrations through
+  `[hooks.state] enabled = false`, and only when its own is trusted; numbers
+  trust entries after the user's own hooks. The `codex` matcher now covers
+  `mcp__.*` and `Agent`, which only the two switched-off hooks covered before.
+- **Lesson:** a marker comment in a file another program rewrites is not proof
+  of ownership. Ask the client what it will run (`codex app-server`,
+  `hooks/list`) instead of reading one of its config files.
+
 ## 2026-09-29 - The routing Mod never captured a spawn's overhead and priced the whole run instead
 
 - **Symptom:** the Mod denied two Sonnet figure workers at "~487,680 overhead

@@ -397,39 +397,178 @@ function strayStateRegex(configFile) {
   return new RegExp(`\\[hooks\\.state\\.(?:'|")(?:${forms.join('|')}):[^'"]*(?:'|")\\]\\r?\\n(?:[^\\n\\[][^\\n]*\\r?\\n?)*`, 'g');
 }
 
+const TABLE_LINE = /^\s*\[/;
+const CONTENT_LINE = /^\s*[^\s#]/;
+
+/**
+ * Remove from `text` (our region already taken out) every hook handler `owned`
+ * claims, and return the hook groups that stay.
+ *
+ * Codex re-serializes config.toml and drops comments, our region markers with
+ * them. The generated tables then look like the user's own, and appending a fresh
+ * region registered every hook twice, then three times (2026-12-29). Ownership is
+ * therefore decided by what a handler is, not by where it sits.
+ */
+function sweepHooks(text, owned) {
+  const lines = text.split('\n');
+  const groups = [];
+  let group = null;
+  let part = null;
+  lines.forEach((line, i) => {
+    const m = line.match(/^\s*\[\[\s*hooks\.([A-Za-z]+)(\.hooks)?\s*\]\]/);
+    if (m && !m[2]) { part = { start: i, end: i + 1 }; group = { event: m[1], parts: [part] }; groups.push(group); }
+    else if (m && group && group.event === m[1]) { part = { start: i, end: i + 1 }; group.parts.push(part); }
+    else if (TABLE_LINE.test(line)) { group = null; part = null; }
+    else if (part && CONTENT_LINE.test(line)) part.end = i + 1; // trailing comments belong to what follows
+  });
+
+  const gone = new Set();
+  const drop = (p) => { for (let i = p.start; i < p.end; i++) gone.add(i); };
+  const kept = [];
+  for (const g of groups) {
+    const source = g.parts.map((p) => lines.slice(p.start, p.end).join('\n')).join('\n');
+    const parsed = ((toml.parse(source).data.hooks || {})[g.event] || [])[0] || {};
+    const handlers = parsed.hooks || [];
+    const mine = handlers.map((h) => owned(g.event, parsed.matcher, h));
+    if (handlers.length && mine.every(Boolean)) { g.parts.forEach(drop); continue; }
+    const separate = g.parts.length === handlers.length + 1; // false for an inline `hooks = [...]`
+    if (separate) mine.forEach((isMine, i) => { if (isMine) drop(g.parts[i + 1]); });
+    kept.push({ event: g.event, matcher: parsed.matcher, hooks: separate ? handlers.filter((h, i) => !mine[i]) : handlers });
+  }
+  return { text: gone.size ? lines.filter((l, i) => !gone.has(i)).join('\n') : text, kept };
+}
+
+// DashClaw's hooks claim one execution attempt per tool call under one agent id.
+// Two registrations of the same script are two attempts at one action, and the
+// loser blocks the call, so exactly one may be live per event.
+const governanceScript = (command) => (String(command).match(/\b(dashclaw_pretool|dashclaw_posttool|dashclaw_stop|enforcement_liveness_probe)\.py\b/) || [])[1];
+
+/** Hook files Codex loads besides config.toml: its hooks.json (written by its Claude import) and enabled plugins. */
+function otherHookSources(ctx, data) {
+  const jsonFile = path.join(ctx.target.home, 'hooks.json');
+  const sources = [{ file: jsonFile, keySource: jsonFile }];
+  for (const [id, plugin] of Object.entries(data.plugins || {})) {
+    const at = id.lastIndexOf('@');
+    if (at < 1 || (plugin && plugin.enabled === false)) continue;
+    const dir = path.join(ctx.target.home, 'plugins', 'cache', id.slice(at + 1), id.slice(0, at));
+    for (const version of readdirSafe(dir)) {
+      sources.push({ file: path.join(dir, version.name, 'hooks', 'hooks.json'), keySource: `${id}:hooks/hooks.json` });
+    }
+  }
+  return sources;
+}
+
+/** State keys of DashClaw hooks registered elsewhere for an event + script we already register. */
+function duplicateGovernance(ctx, data, seats) {
+  const found = new Map();
+  for (const { file, keySource } of otherHookSources(ctx, data)) {
+    const json = common.readJSON(file);
+    for (const [event, groups] of Object.entries((json && json.hooks) || {})) {
+      if (!EVENT_LABEL[event] || !Array.isArray(groups)) continue;
+      groups.forEach((group, gi) => ((group && group.hooks) || []).forEach((h, hi) => {
+        const script = governanceScript(h && h.command);
+        if (script && seats.has(`${event}:${script}`)) found.set(stateKey(keySource, event, gi, hi), { event, script, file });
+      }));
+    }
+  }
+  return found;
+}
+
+/** Set `enabled = false` in an existing [hooks.state.<key>] table, keeping its trust hash; null when there is no such table. */
+function disableInPlace(text, key) {
+  const literal = key.startsWith("'") ? key.slice(1, -1) : JSON.parse(key);
+  const headers = [`[hooks.state.'${literal}']`, `[hooks.state.${common.tomlStr(literal)}]`];
+  const lines = text.split('\n');
+  const at = lines.findIndex((l) => headers.includes(l.trim()));
+  if (at === -1) return null;
+  for (let i = at + 1; i < lines.length && !TABLE_LINE.test(lines[i]); i++) {
+    if (/^\s*enabled\s*=/.test(lines[i])) { lines[i] = 'enabled = false'; return lines.join('\n'); }
+  }
+  lines.splice(at + 1, 0, 'enabled = false');
+  return lines.join('\n');
+}
+
 function hooks(ctx) {
   try {
     const configFile = ctx.target.hooksConfigFile;
     if (!configFile) return { status: 'unsupported', files: [], dropped: [], note: 'no hooksConfigFile in the target registry' };
     const { events, dropped, names } = translateHooks(ctx);
     const notes = [];
+    const text = readText(configFile) || '';
+    const markers = common.regionMarkers('hooks');
+    const { data } = toml.parse(text);
 
     const trusted = selfTestTrustHash();
     if (!trusted) {
       notes.push('trust-hash self-test failed: Codex changed its hook identity scheme; open /hooks in Codex to trust them');
     }
 
+    const generated = new Set();
+    const seats = new Set(); // `event:script` of every DashClaw hook we register
+    for (const [event, groups] of Object.entries(events)) {
+      for (const group of groups) {
+        for (const h of group.hooks) {
+          generated.add(hookHash(event, group.matcher, h));
+          const script = governanceScript(h.command);
+          if (script) seats.add(`${event}:${script}`);
+        }
+      }
+    }
+    const everGenerated = new Set([...generated, ...ownedList(ctx, 'hooks')]);
+    const owned = (event, matcher, h) => seats.has(`${event}:${governanceScript(h.command)}`)
+      || everGenerated.has(hookHash(event, matcher, h));
+
+    // Everything below that takes a registration away needs ours to be live, so
+    // it waits for `trusted`: an untrusted replacement would leave no guard at all.
+    const outside = common.replaceRegion(text, markers, '').replace(LEGACY_HOOK_REGION, '\n');
+    const kept = trusted ? sweepHooks(outside, owned).kept : [];
+    const duplicates = trusted ? duplicateGovernance(ctx, data, seats) : new Map();
+
     const entries = [];
     if (trusted) {
+      // Codex indexes trust by position across the whole file, and the user's own
+      // groups come before our region: re-key theirs, then number ours after them.
+      const states = Object.entries((data.hooks && data.hooks.state) || {}).filter(([k]) => k.startsWith(`${configFile}:`)).map(([, v]) => v);
+      const offset = {};
+      for (const { event, matcher, hooks: handlers } of kept) {
+        const gi = offset[event] || 0;
+        offset[event] = gi + 1;
+        if (!EVENT_LABEL[event]) continue;
+        handlers.forEach((h, hi) => {
+          const state = states.find((s) => s.trusted_hash === hookHash(event, matcher, h));
+          if (!state) return;
+          const enabled = state.enabled === undefined ? '' : `enabled = ${state.enabled}\n`;
+          entries.push(`[hooks.state.${stateKey(configFile, event, gi, hi)}]\n${enabled}trusted_hash = "${state.trusted_hash}"`);
+        });
+      }
       for (const [event, groups] of Object.entries(events)) {
         groups.forEach((group, gi) => group.hooks.forEach((h, hi) => {
-          entries.push(`[hooks.state.${stateKey(configFile, event, gi, hi)}]\nenabled = true\ntrusted_hash = "${hookHash(event, group.matcher, h)}"`);
+          entries.push(`[hooks.state.${stateKey(configFile, event, gi + (offset[event] || 0), hi)}]\nenabled = true\ntrusted_hash = "${hookHash(event, group.matcher, h)}"`);
         }));
       }
     }
+    for (const [key, { event, script, file }] of duplicates) {
+      if (disableInPlace(outside, key) === null) entries.push(`[hooks.state.${key}]\nenabled = false`);
+      dropped.push({ item: `${event}: ${script} in ${tildeOf(file, ctx)}`, reason: 'second DashClaw registration of a hook config.toml already runs; switched off in hooks.state, because two claims on one action block every tool call' });
+    }
 
     const body = [...renderHookTables(events), ...(entries.length ? [entries.join('\n\n')] : [])].join('\n').trimEnd();
-    const text = readText(configFile) || '';
     const stray = strayStateRegex(configFile);
     if (LEGACY_HOOK_REGION.test(text)) {
       LEGACY_HOOK_REGION.lastIndex = 0;
       dropped.push({ item: 'legacy hook trust region', reason: 'replaced legacy region' });
     }
     LEGACY_HOOK_REGION.lastIndex = 0;
-    const clean = (t) => t.replace(LEGACY_HOOK_REGION, '\n').replace(stray, '');
-    const next = upsertRegion(text, common.regionMarkers('hooks'), body, clean);
+    const clean = (t) => {
+      let out = t.replace(LEGACY_HOOK_REGION, '\n').replace(stray, '');
+      if (trusted) out = sweepHooks(out, owned).text;
+      for (const key of duplicates.keys()) out = disableInPlace(out, key) || out;
+      return out;
+    };
+    const next = upsertRegion(text, markers, body, clean);
 
     const res = ctx.write(configFile, next, { region: true });
+    if (!readOnly(ctx)) setOwned(ctx, 'hooks', [...generated]);
     const files = [{ path: configFile, action: res.action }];
 
     // Codex warns when hooks are configured in two places. Archiving is the
@@ -478,6 +617,20 @@ function duplicateSkillPaths(ctx) {
     for (const c of candidates) if (fs.existsSync(c)) found.push(c);
   }
   return [...new Set(found)].sort();
+}
+
+/** Drop `[[skills.config]]` tables that repeat our region: same loss of markers as sweepHooks. */
+function sweepSkillConfig(text, disabled) {
+  const lines = text.split('\n');
+  const gone = new Set();
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*\[\[\s*skills\.config\s*\]\]/.test(lines[i])) continue;
+    let end = i + 1;
+    for (let j = end; j < lines.length && !TABLE_LINE.test(lines[j]); j++) if (CONTENT_LINE.test(lines[j])) end = j + 1;
+    const entry = toml.parse(lines.slice(i, end).join('\n')).data.skills.config[0];
+    if (entry.enabled === false && Object.keys(entry).length === 2 && disabled.has(entry.path)) for (let j = i; j < end; j++) gone.add(j);
+  }
+  return gone.size ? lines.filter((l, i) => !gone.has(i)).join('\n') : text;
 }
 
 function skills(ctx) {
@@ -556,7 +709,7 @@ function skills(ctx) {
         dropped.push({ item: 'legacy skills region', reason: 'replaced legacy region' });
       }
       LEGACY_SKILL_REGION.lastIndex = 0;
-      const next = upsertRegion(text, common.regionMarkers('skills'), body, (t) => t.replace(LEGACY_SKILL_REGION, '\n'));
+      const next = upsertRegion(text, common.regionMarkers('skills'), body, (t) => sweepSkillConfig(t.replace(LEGACY_SKILL_REGION, '\n'), new Set(disabled)));
       const res = ctx.write(configFile, next, { region: true });
       files.push({ path: configFile, action: res.action });
     }

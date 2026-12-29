@@ -63,6 +63,18 @@ prompt. A self-test against a hash Codex itself wrote runs on every port; if
 Codex ever changes the scheme the port says so instead of writing hashes that
 silently never match.
 
+Codex drops comments when it rewrites `config.toml`, so the port recognises its
+own hooks by identity as well as by the region markers. It also reads the other
+places Codex loads hooks from, `~/.codex/hooks.json` and enabled plugins: a
+DashClaw hook registered there for an event the port already covers is switched
+off with `enabled = false` (trust hash kept), because two registrations claim
+the same action and block the call. Every one is listed by `npm run explain`.
+
+`dashclaw install codex` adds its own copy of those hooks to `config.toml`, so run
+it with Codex closed and run `npm run port` before reopening: the port removes the
+second copy. The installer also sets `approval_policy` (default `on-request`),
+which the port does not restore.
+
 ## What is deliberately not ported
 
 `core/port.json` is the authoritative list and every run prints each drop

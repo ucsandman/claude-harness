@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### 2026-12-29: the Codex port registers each hook once and DashClaw under one identity
+
+- `engine/harness/targets/codex.cjs`: hooks and `skills.config` entries left
+  outside the region when Codex drops comments are recognised and swept, so
+  repeated ports are idempotent; DashClaw hooks also registered by
+  `~/.codex/hooks.json` or an enabled plugin are switched off in `hooks.state`
+  with their trust hashes kept; trust entries of the user's own hooks survive
+  and are indexed correctly.
+- `core/port.json`: the Codex DashClaw pre/post hooks also match `Agent`, `Task`
+  and `mcp__.*`.
+- `engine/tests/reg-harness.cjs`: section 5b (5 cases); section 9 no longer
+  captures its fixture into the real `harness/` bundle.
+
 ### 2026-11-09: cronwatch classifies running tasks correctly and its verdict can clear
 
 - `tools/cronwatch/cronwatch.cjs`: the Task Scheduler status constants were

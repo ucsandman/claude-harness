@@ -94,7 +94,7 @@
             ]
           },
           {
-            "matcher": "Bash|Edit|Write|MultiEdit",
+            "matcher": "Agent|Task|Bash|Edit|Write|MultiEdit|mcp__.*",
             "hooks": [
               {
                 "type": "command",
@@ -116,7 +116,7 @@
         ],
         "PostToolUse": [
           {
-            "matcher": "Bash|Edit|Write|MultiEdit",
+            "matcher": "Agent|Task|Bash|Edit|Write|MultiEdit|mcp__.*",
             "hooks": [
               {
                 "type": "command",
