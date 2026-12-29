@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### 2026-12-29: the doctor fails a week before the Claude login ends
+
+- `engine/doctor/doctor.cjs`: new `claude-login` check. The login ended on
+  2026-12-09 and the nightly meditation failed every run until 2026-12-29. It
+  fails instead of warning because the session banner shows only failures, and
+  it prints the renewal steps. Tests: `engine/tests/reg-hooks.cjs` 8e.
+- The `jobs` check read a script path in single quotes with its quote attached
+  and reported a live task as missing.
+
 ### 2026-12-29: a harness run against another home stays in that home
 
 - `engine/harness/common.cjs`: `--home <dir>` still wrote the generic system

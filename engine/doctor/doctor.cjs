@@ -20,6 +20,7 @@
  *   context-graph    the module graph lints clean (no cycles, no broken required edges)
  *   deps             node >= 18, git, and the interpreters settings.json hooks need
  *   jobs             (win32) scheduled tasks pointing at retired paths; a job contract artifact stale or absent FAILS
+ *   claude-login     the claude.ai login unattended jobs run on is good for more than 7 days
  *   mcp-scripts      the script or executable behind every client's MCP servers exists
  *   mirror-current   the starred public mirror (claude-harness/main) is at origin/master
  */
@@ -241,7 +242,7 @@ function jobsCheck(opts = {}) {
   }
   rows = rows || [];
   const bad = rows.filter((l) => RETIRED.some((x) => l.includes(x)) || /scripts[\\/]mirror|claude-harness/.test(l));
-  const dead = rows.filter((l) => { const m = /"([^"]+\.(?:cjs|ps1|sh|vbs|py))"/.exec(l) || /(\S+\.(?:cjs|ps1|sh|vbs|py))/.exec(l); return m && /[\\/]/.test(m[1]) && !fs.existsSync(m[1]); });
+  const dead = rows.filter((l) => { const m = /"([^"]+\.(?:cjs|ps1|sh|vbs|py))"/.exec(l) || /'([^']+\.(?:cjs|ps1|sh|vbs|py))'/.exec(l) || /(\S+\.(?:cjs|ps1|sh|vbs|py))/.exec(l); return m && /[\\/]/.test(m[1]) && !fs.existsSync(m[1]); });
   lines.push(...bad.map((l) => `RETIRED ${l.slice(0, 110)}`), ...dead.map((l) => `MISSING ${l.slice(0, 110)}`));
   const install = require('../../jobs/install.cjs');
   const cs = install.contractStatus({ now, home: opts.home, list: opts.list });
@@ -257,6 +258,46 @@ check('jobs', 'scheduled tasks do not point at retired paths, and every job cont
   if (process.platform !== 'win32') return { ok: true, count: 0, lines: ['not windows, 0 tasks checked'] };
   return jobsCheck();
 });
+
+/**
+ * claude-login: the scheduled Claude jobs (meditation, discovery-loop) run on the claude.ai login, which
+ * ends on a date `claude auth status` prints. It ended on 2026-12-09 and every meditation run failed for
+ * three weeks. This FAILS a week ahead instead of warning, because the Opening Move banner shows only
+ * failures; the digest behind the banner is plain node and keeps working without a login.
+ * opts.status (parsed status, null = unreadable) and opts.now are test seams. The account is never printed.
+ */
+const LOGIN_WARN_DAYS = 7;
+// Only what the CLI needs to find its login. An API key passed on would be reported in place of that login.
+const LOGIN_ENV = ['PATH', 'HOME', 'USERPROFILE', 'SystemRoot', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'CLAUDE_CONFIG_DIR'];
+function claudeStatus() {
+  const env = {};
+  for (const k of LOGIN_ENV) if (process.env[k]) env[k] = process.env[k];
+  for (const bin of ['claude', path.join(HOME, '.local', 'bin', 'claude')]) {
+    const r = spawnSync(bin, ['auth', 'status'], { encoding: 'utf8', env, timeout: 20000, windowsHide: true });
+    try { return JSON.parse(r.stdout); } catch (_) { /* not installed here, or not JSON: try the next path */ }
+  }
+  return null;
+}
+function claudeLoginCheck(opts = {}) {
+  const now = opts.now || Date.now();
+  const s = 'status' in opts ? opts.status : claudeStatus();
+  const renew = 'renew: open PowerShell, type claude auth login, press Enter, click Authorize in the browser';
+  const fail = (line) => ({ ok: false, count: 1, lines: [line, renew] });
+  if (!s) return { ok: true, warn: true, count: 0, lines: ['claude auth status gave no answer; 0 logins checked'] };
+  if (!s.loggedIn) return fail('not signed in: every scheduled Claude job fails');
+  const ends = Date.parse(s.loginExpiresAt || '');
+  if (Number.isNaN(ends)) {
+    // After the login ends, claude can fall back to another sign-in and still report loggedIn.
+    if (s.storedClaudeAiLogin === true && !/claude\.ai|token/i.test(s.authMethod || '')) return fail(`the claude.ai login has ended; claude is using ${s.authMethod || 'another sign-in'} instead`);
+    return { ok: true, warn: true, count: 1, lines: [`signed in with ${s.authMethod || 'an unnamed method'}, which reports no end date`] };
+  }
+  const when = new Date(ends).toLocaleString('sv-SE').slice(0, 16);
+  if (ends <= now) return fail(`the login ended ${when}: every scheduled Claude job fails`);
+  const left = Math.floor((ends - now) / 86400e3);
+  if (ends - now <= LOGIN_WARN_DAYS * 86400e3) return fail(`the login ends ${when}, ${left} d left; scheduled Claude jobs fail after that`);
+  return { ok: true, count: 1, lines: [`1 login, ends ${when}, ${left} d left`] };
+}
+check('claude-login', 'the login the scheduled Claude jobs run on is good for more than 7 days', () => claudeLoginCheck());
 
 /**
  * mcp-scripts: every local MCP server in every client's user-level config runs a file that exists.
@@ -333,4 +374,4 @@ if (require.main === module) {
   process.exit(fails ? 1 : 0);
 }
 
-module.exports = { run, jobsCheck, mcpScriptsCheck };
+module.exports = { run, jobsCheck, mcpScriptsCheck, claudeLoginCheck };

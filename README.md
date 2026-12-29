@@ -316,7 +316,7 @@ a tracked file here carries your account's home path.
 | `npm run setup` | First install: wire the core guards, link the surfaces, assemble `CLAUDE.md`, port, doctor. |
 | `npm run sync` / `npm run sync:check` | Compile the rules for the primary client, bind the links, assemble `CLAUDE.md`. Idempotent. |
 | `npm run port` / `npm run port:check` | Capture the primary client and apply to every other installed client; `check` writes nothing, exit 1 on drift. |
-| `npm run doctor` | Sixteen checks with counts: links, hook wiring, prompt hooks, MCP server scripts, generated drift, second writers, retired references, private paths, data files, orphans, context graph, deps, scheduled jobs, the mirror. |
+| `npm run doctor` | Seventeen checks with counts: links, hook wiring, prompt hooks, MCP server scripts, generated drift, second writers, retired references, private paths, data files, orphans, context graph, deps, scheduled jobs, the Claude login's end date, the mirror. |
 | `npm run status` / `npm run status:open` | Per-client, per-component matrix, in the terminal or as a page. |
 | `npm run explain` | Everything that was not ported, with reasons. |
 | `npm run distill` | Run the promotion ladder over the harvested candidates and write the proposal. |

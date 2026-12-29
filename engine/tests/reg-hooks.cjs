@@ -707,6 +707,44 @@ async function run() {
     assert.ok(broken.lines.some(l => /^UNREADABLE claude: /.test(l)), broken.lines.join(' | '));
   });
 
+  // --- 8e. doctor: a single-quoted script path, and the login the unattended jobs run on ---
+  await test('Doctor jobs: a script path in single quotes is read without its quote (2026-12-29: a live task was reported MISSING)', () => {
+    const { jobsCheck } = require('../doctor/doctor.cjs');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agnostic reg quote-'));
+    const live = path.join(dir, 'night.py');
+    fs.writeFileSync(live, '');
+    const row = (script) => `night\tpowershell.exe -Command "& 'C:\\Py\\python.exe' -u '${script}' --scheduled; exit $LASTEXITCODE"`;
+    const ok = jobsCheck({ rows: [row(live)], list: [] });
+    assert.strictEqual(ok.warn, false, ok.lines.join(' | '));
+    const gone = jobsCheck({ rows: [row(path.join(dir, 'gone.py'))], list: [] });
+    assert.ok(gone.warn && gone.lines.some(l => /^MISSING night/.test(l)), 'seen failing: a missing single-quoted script still warns: ' + gone.lines.join(' | '));
+  });
+
+  await test('Doctor claude-login: FAILS from 7 days before the login ends, after it ended, and when signed out; an unreadable status warns', () => {
+    const { claudeLoginCheck } = require('../doctor/doctor.cjs');
+    const now = Date.parse('2026-12-29T12:00:00Z');
+    const on = (days) => claudeLoginCheck({ now, status: { loggedIn: true, authMethod: 'claude.ai', loginExpiresAt: new Date(now + days * 86400e3).toISOString(), email: 'someone@example.com' } });
+    const far = on(30);
+    assert.ok(far.ok && !far.warn && far.count === 1 && /30 d left/.test(far.lines[0]), JSON.stringify(far));
+    assert.strictEqual(on(7.5).ok, true, '7.5 days out is still quiet');
+    for (const [name, r, says] of [
+      ['a week out', on(6.5), /ends .* 6 d left/],
+      ['the last hours', on(0.2), /ends .* 0 d left/],
+      ['ended', on(-20), /ended /],
+      ['signed out', claudeLoginCheck({ now, status: { loggedIn: false } }), /not signed in/],
+      ['another sign-in took over', claudeLoginCheck({ now, status: { loggedIn: true, authMethod: 'console', storedClaudeAiLogin: true } }), /ended/],
+    ]) {
+      assert.strictEqual(r.ok, false, `${name} must fail: only a FAIL reaches the session banner`);
+      assert.ok(says.test(r.lines[0]), `${name}: ${r.lines[0]}`);
+      assert.ok(r.lines.some(l => /claude auth login/.test(l)), `${name} must say how to renew`);
+    }
+    assert.ok(!JSON.stringify([far, on(1), on(-1)]).includes('example.com'), 'the account is never printed');
+    const blind = claudeLoginCheck({ now, status: null });
+    assert.deepStrictEqual([blind.ok, blind.warn, blind.count], [true, true, 0], 'no CLI (CI) is not a failure, and not a silent pass');
+    const undated = claudeLoginCheck({ now, status: { loggedIn: true, authMethod: 'oauth_token' } });
+    assert.deepStrictEqual([undated.ok, undated.warn], [true, true], 'a sign-in without an end date is reported, not failed');
+  });
+
   // --- 9. capability-graph-guard: delegation flows downward only ---------------
 
   function graphEnv() {
