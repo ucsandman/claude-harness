@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### 2026-12-29: Codex starts without config, plugin or hook warnings
+
+- `core/port.json`: the `output-secret-watch` exclusion also matched
+  `tool-output-secret-watch`, so the PostToolUse secret watch was never ported;
+  the pattern is now anchored to the file name (`reg-harness` 5b.6).
+- `tools/treg-mcp/server.py`: restored from the retired sync tool, whose removal
+  broke the `treg` MCP server in Codex. It reuses the local `treg login`.
+
 ### 2026-12-29: the Codex port registers each hook once and DashClaw under one identity
 
 - `engine/harness/targets/codex.cjs`: hooks and `skills.config` entries left

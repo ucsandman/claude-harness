@@ -586,6 +586,13 @@ section(
       assert.strictEqual(t.read(), before, 'second port must be a no-op');
     });
 
+    test('5b.6 the shipped exclusions drop the MessageDisplay watch but not the PostToolUse one', () => {
+      const res = portPolicy().hooks.exclude.map((e) => new RegExp(e.match));
+      const excluded = (name) => res.some((re) => re.test(`node "C:/h/.claude/hooks/${name}.cjs"`));
+      assert(excluded('output-secret-watch'), 'output-secret-watch needs MessageDisplay');
+      assert(!excluded('tool-output-secret-watch'), 'tool-output-secret-watch runs on PostToolUse and must be ported');
+    });
+
     test('5b.5 with no governance hook of our own, the other registrations are left on', () => {
       const t = setup('nogov');
       fs.writeFileSync(path.join(t.codex, 'hooks.json'), JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'python dashclaw_pretool.py' }] }] } }));

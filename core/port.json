@@ -37,7 +37,7 @@
         "reason": "counts Claude Code transcripts"
       },
       {
-        "match": "output-secret-watch",
+        "match": "[\\\\/]output-secret-watch",
         "reason": "needs the MessageDisplay event, which only Claude Code has"
       },
       {
