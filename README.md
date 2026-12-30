@@ -1,5 +1,11 @@
 # Agnostic AI
 
+> **Start with [Agnostic-AI](https://github.com/ucsandman/Agnostic-AI).**
+> I first shared this project as claude-harness. This copy keeps those links working.
+> Use Agnostic-AI for [installation](https://github.com/ucsandman/Agnostic-AI#install),
+> [issues](https://github.com/ucsandman/Agnostic-AI/issues) and contributions.
+
+
 [![CI](https://github.com/ucsandman/Agnostic-AI/actions/workflows/ci.yml/badge.svg)](https://github.com/ucsandman/Agnostic-AI/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node 18+](https://img.shields.io/badge/node-18%2B-green.svg)](package.json)
@@ -25,11 +31,6 @@ daily use, and most of it exists because something broke first: every guard
 has an incident behind it, every doc has a word ceiling, every check reports
 the count it processed, and a check that was never seen failing does not count
 as verified.
-
-> This repository is also published as
-> [ucsandman/claude-harness](https://github.com/ucsandman/claude-harness), the
-> name it was first shared under. Both receive every push; they are the same
-> commits.
 
 ## Contents
 
