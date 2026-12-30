@@ -35,7 +35,12 @@ function read(p, cap) {
     const real = fs.realpathSync(p);
     const roots = [path.join(HOME, '.agents', 'memory'), path.join(HOME, '.claude', 'projects')];
     if (!p.endsWith('.md') || !fs.lstatSync(p).isFile() ||
-        !roots.some(root => real.toLowerCase().startsWith(fs.realpathSync(root).toLowerCase() + path.sep))) return null;
+        !roots.some(root => {
+          try {
+            const normalize = x => process.platform === 'win32' ? x.toLowerCase() : x;
+            return normalize(real).startsWith(normalize(fs.realpathSync(root)) + path.sep);
+          } catch { return false; } // One missing local root must not hide the other.
+        })) return null;
     let t = fs.readFileSync(p, 'utf8');
     if (cap && t.length > cap) t = t.slice(0, cap) + `\n[... truncated at ${cap} chars; read ${p} for the rest]`;
     return t;
@@ -113,6 +118,11 @@ function main() {
     'Never store secrets in memory.'
   );
 
+  // Keep local identity, project index and fact pointers unchanged.
+  try {
+    const remote = require('./lib/supermemory.cjs').recallForHook({ cwd, event: 'startup', source: evt.source });
+    if (remote) parts.push('', remote);
+  } catch {}
   const text = parts.join('\n');
   process.stdout.write(
     JSON.stringify({

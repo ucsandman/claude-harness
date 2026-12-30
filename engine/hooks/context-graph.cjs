@@ -192,7 +192,25 @@ function main() {
   st.used = (st.used || 0) + r.packed.tokens.loaded;
   writeState(evt, st);
   if (r.targets.length || r.packed.deduped.length) ledger({ ...base, targets: r.targets, candidates: r.selection ? r.selection.candidates.map((c) => c.name) : [], packed: summarise(r.packed), chars: r.text.length, sessionUsed: st.used, files: files.length, ms: Date.now() - t0 });
-  if (r.text) emit('UserPromptSubmit', r.text);
+  // Remote recall is opt-in and explicit; local modules get first claim on the hard budget.
+  let remote = '';
+  const remaining = Math.min(cfg.budget.turnTokens - r.packed.tokens.loaded, cfg.budget.sessionTokens - st.used);
+  if (remaining >= 100 && prompt.startsWith('@recall ')) {
+    let recall = '';
+    try { recall = require('./lib/supermemory.cjs').recallForHook({ cwd, event: 'prompt', source: evt.source, prompt }); } catch {}
+    if (recall && engine.estimateTokens(recall) <= remaining) {
+      const hash = require('crypto').createHash('sha256').update(recall).digest('hex');
+      if (st.remoteRecallHash !== hash) {
+        remote = recall;
+        st.remoteRecallHash = hash;
+        st.used += engine.estimateTokens(recall);
+        writeState(evt, st);
+        ledger({ ...base, event: 'remote-recall', chars: recall.length, sessionUsed: st.used });
+      }
+    }
+  }
+  const text = [r.text, remote].filter(Boolean).join('\n\n');
+  if (text) emit('UserPromptSubmit', text);
 }
 
 function readConfig() {

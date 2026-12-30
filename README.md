@@ -44,6 +44,7 @@ as verified.
 - [Scheduled jobs and the learning loop](#scheduled-jobs-and-the-learning-loop)
 - [Porting to twenty clients](#porting-to-twenty-clients)
 - [Health checks](#health-checks)
+- [Optional Supermemory v5 recall](docs/supermemory.md)
 - [What is shared, what stays private](#what-is-shared-what-stays-private)
 - [Commands](#commands)
 - [Documentation](#documentation)
