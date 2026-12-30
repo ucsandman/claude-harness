@@ -601,6 +601,64 @@ section(
       t.run(bare);
       assert(!Object.keys(t.data().hooks.state).some((k) => /hooks\.json:pre_tool_use:0:0$/.test(k) && !k.startsWith('C:\\other')), 'governance must never drop to zero');
     });
+
+    test('5b.7 only covered Claude imports are disabled, with existing trust intact', () => {
+      const t = setup('imports');
+      const json = path.join(t.codex, 'hooks.json');
+      const group = (matcher, command) => ({ matcher, hooks: [{ type: 'command', command }] });
+      const gate = "node '" + path.join(t.codex, 'hooks', 'gate-freeze.cjs') + "'";
+      const groups = [group('Bash', 'rtk hook claude'), group('Edit|PowerShell', gate),
+        group('Bash|Agent', gate), group('Bash', 'rtk hook claude --custom')];
+      fs.writeFileSync(json, JSON.stringify({ hooks: { PreToolUse: groups } }));
+      const key = (i) => json + ':pre_tool_use:' + i + ':0';
+      fs.appendFileSync(t.file, "\n[hooks.state.'" + key(0) + "']\ntrusted_hash = \"sha256:keep\"\n");
+      const p = JSON.parse(JSON.stringify(port));
+      const dir = path.join(t.codex, '..', '.claude', 'hooks');
+      fs.mkdirSync(path.join(dir, 'adapters'), { recursive: true });
+      const scripts = ['gate-freeze.cjs', 'adapters/codex-rewrite.cjs'].map((s) => path.join(dir, s));
+      p.hooks.extra.codex.PreToolUse.push(...scripts.map((s) => group('Edit|Bash', 'node "' + s + '"')));
+      t.run(p);
+      assert.deepStrictEqual(t.data().hooks.state[key(0)], { trusted_hash: 'sha256:keep' });
+      assert(!t.data().hooks.state[key(1)], 'missing files must not displace imported hooks');
+      scripts.forEach((s) => fs.writeFileSync(s, ''));
+      t.run(p);
+      const state = t.data().hooks.state;
+      assert.deepStrictEqual(state[key(0)], { trusted_hash: 'sha256:keep', enabled: false });
+      assert.strictEqual(state[key(1)].enabled, false);
+      assert(!state[key(2)] && !state[key(3)], 'wider matcher and custom command must survive');
+      const before = t.read();
+      t.run(p);
+      assert.strictEqual(t.read(), before);
+    });
+
+    if (process.platform === 'win32') test('5b.8 Impeccable needs an enabled plugin and a reviewed Windows launcher', () => {
+      const t = setup('windows');
+      const root = path.join(t.codex, 'plugins', 'cache', 'impeccable', 'impeccable', '1.2.3');
+      const overlay = path.join(t.codex, '..', '.claude', 'overlay');
+      const launcher = path.join(root, 'skills', 'impeccable', 'scripts', 'impeccable.cmd');
+      for (const dir of [overlay, path.dirname(launcher), path.join(root, 'hooks')]) fs.mkdirSync(dir, { recursive: true });
+      const hook = { type: 'command', command: '[ ! -f script ] || sh script', windows: 'cmd /c impeccable.cmd hook', timeout: 5 };
+      const manifest = JSON.stringify({ hooks: { PostToolUse: [{ matcher: 'Edit|Write', hooks: [hook] }], Stop: [{ hooks: [hook] }] } });
+      fs.writeFileSync(path.join(root, 'hooks', 'hooks.json'), manifest);
+      const key = 'impeccable@impeccable:hooks/hooks.json:';
+      fs.appendFileSync(t.file, '\n[plugins."impeccable@impeccable"]\nenabled = true\n[hooks.state."' + key + 'stop:0:0"]\nenabled = false\n');
+      fs.writeFileSync(path.join(overlay, 'codex-windows.json'), JSON.stringify({
+        impeccable: { version: '1.2.3', manifestSha256: common.sha(manifest), launcherSha256: common.sha('reviewed') },
+      }));
+      const native = () => handlers(t.data()).filter((x) => x.h.command.includes('impeccable.cmd'));
+      fs.writeFileSync(launcher, 'different');
+      t.run();
+      assert.strictEqual(native().length, 0);
+      assert(!t.data().hooks.state[key + 'post_tool_use:0:0']);
+      fs.writeFileSync(launcher, 'reviewed');
+      t.run();
+      assert.strictEqual(native().length, 1, 'explicitly disabled Stop stays off');
+      assert.strictEqual(native()[0].matcher, 'Edit|Write');
+      assert.strictEqual(t.data().hooks.state[key + 'post_tool_use:0:0'].enabled, false);
+      const before = t.read();
+      t.run();
+      assert.strictEqual(t.read(), before);
+    });
   }
 );
 

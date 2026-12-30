@@ -458,8 +458,26 @@ function otherHookSources(ctx, data) {
   return sources;
 }
 
-/** State keys of DashClaw hooks registered elsewhere for an event + script we already register. */
-function duplicateGovernance(ctx, data, seats) {
+// The Claude importer copies gate-freeze without its repository-relative dependency.
+// Its raw RTK command can also return updatedInput without Codex's required allow.
+// Match only those imports and only when our replacement covers the same tools.
+function importedDuplicate(ctx, group, h, pre) {
+  const command = String(h.command || '').replace(/\\/g, '/');
+  const gate = path.join(ctx.target.home, 'hooks', 'gate-freeze.cjs').replace(/\\/g, '/');
+  const name = command === 'rtk hook claude' ? 'adapters/codex-rewrite.cjs'
+    : [`node '${gate}'`, `node "${gate}"`].includes(command) ? 'gate-freeze.cjs' : null;
+  if (!name || !group.matcher) return null;
+  const tools = translateMatcher(group.matcher);
+  if (!tools) return null;
+  return pre.some((g) => tools.split('|').every((tool) => !g.matcher || g.matcher.split('|').includes(tool))
+    && g.hooks.some((hook) => {
+      const node = /^node ["']([^"']+)["']$/.exec(hook.command);
+      return node && node[1].replace(/\\/g, '/').endsWith('/hooks/' + name) && fs.existsSync(node[1]);
+    })) ? name : null;
+}
+
+/** State keys of hooks registered elsewhere that have a live replacement. */
+function duplicateHooks(ctx, data, seats, events) {
   const found = new Map();
   for (const { file, keySource } of otherHookSources(ctx, data)) {
     const json = common.readJSON(file);
@@ -468,10 +486,54 @@ function duplicateGovernance(ctx, data, seats) {
       groups.forEach((group, gi) => ((group && group.hooks) || []).forEach((h, hi) => {
         const script = governanceScript(h && h.command);
         if (script && seats.has(`${event}:${script}`)) found.set(stateKey(keySource, event, gi, hi), { event, script, file });
+        if (keySource === file && event === 'PreToolUse' && h && h.type === 'command') {
+          const replacement = importedDuplicate(ctx, group, h, events.PreToolUse || []);
+          if (replacement) found.set(stateKey(keySource, event, gi, hi), {
+            event, file, script: scriptName(h.command), reason: `Claude import already covered by ${replacement}`,
+          });
+        }
       }));
     }
   }
   return found;
+}
+
+// Codex runs the POSIX command even when the plugin supplies a Windows launcher.
+// Only a local, reviewed pin can authorize the replacement. Never execute a command
+// taken from a plugin manifest or pick between multiple cached versions.
+function windowsImpeccable(ctx, data, events, notes) {
+  const replacements = new Map();
+  const id = 'impeccable@impeccable';
+  if (process.platform !== 'win32' || !ctx.claudeHome || !data.plugins?.[id]?.enabled) return replacements;
+  const pin = common.readJSON(path.join(ctx.claudeHome, 'overlay', 'codex-windows.json'))?.impeccable;
+  if (!pin || !/^\d+\.\d+\.\d+$/.test(pin.version)) return replacements;
+  const cache = path.join(ctx.target.home, 'plugins', 'cache', 'impeccable', 'impeccable');
+  const root = path.join(cache, pin.version);
+  const file = path.join(root, 'hooks', 'hooks.json');
+  const launcher = path.join(root, 'skills', 'impeccable', 'scripts', 'impeccable.cmd');
+  const matches = (f, hash) => fs.existsSync(f) && crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex') === hash;
+  if (readdirSafe(cache).filter((d) => d.isDirectory()).length !== 1 ||
+      !matches(file, pin.manifestSha256) || !matches(launcher, pin.launcherSha256)) {
+    notes.push('Impeccable Windows pin does not match the installed plugin; review the version and both files');
+    return replacements;
+  }
+  const command = /^[A-Za-z]:[\\\/\w.-]+$/.test(launcher) ? launcher + ' hook'
+    : "& '" + launcher.replace(/'/g, "''") + "' hook";
+  const manifest = common.readJSON(file)?.hooks;
+  const source = id + ':hooks/hooks.json';
+  for (const event of ['SessionStart', 'PostToolUse', 'Stop']) {
+    const group = manifest?.[event]?.[0];
+    const hook = group?.hooks?.[0];
+    if (!hook?.windows?.endsWith('impeccable.cmd hook') || !hook.command?.startsWith('[ ! -f ')) continue;
+    const key = stateKey(source, event, 0, 0);
+    const current = data.hooks?.state?.[source + ':' + EVENT_LABEL[event] + ':0:0'];
+    const existing = data.hooks?.[event]?.some((g) => g.hooks.some((h) => h.command === command));
+    if (current?.enabled === false && !existing) continue;
+    const native = { type: 'command', command, timeout: hook.timeout, statusMessage: hook.statusMessage };
+    (events[event] ||= []).push({ matcher: group.matcher, hooks: [native] });
+    replacements.set(key, { event, file, script: 'impeccable', reason: 'using the pinned Windows launcher for this event' });
+  }
+  return replacements;
 }
 
 /** Set `enabled = false` in an existing [hooks.state.<key>] table, keeping its trust hash; null when there is no such table. */
@@ -503,6 +565,7 @@ function hooks(ctx) {
       notes.push('trust-hash self-test failed: Codex changed its hook identity scheme; open /hooks in Codex to trust them');
     }
 
+    const windows = trusted ? windowsImpeccable(ctx, data, events, notes) : new Map();
     const generated = new Set();
     const seats = new Set(); // `event:script` of every DashClaw hook we register
     for (const [event, groups] of Object.entries(events)) {
@@ -522,7 +585,8 @@ function hooks(ctx) {
     // it waits for `trusted`: an untrusted replacement would leave no guard at all.
     const outside = common.replaceRegion(text, markers, '').replace(LEGACY_HOOK_REGION, '\n');
     const kept = trusted ? sweepHooks(outside, owned).kept : [];
-    const duplicates = trusted ? duplicateGovernance(ctx, data, seats) : new Map();
+    const duplicates = trusted ? duplicateHooks(ctx, data, seats, events) : new Map();
+    for (const [key, value] of windows) duplicates.set(key, value);
 
     const entries = [];
     if (trusted) {
@@ -547,9 +611,9 @@ function hooks(ctx) {
         }));
       }
     }
-    for (const [key, { event, script, file }] of duplicates) {
+    for (const [key, { event, script, file, reason }] of duplicates) {
       if (disableInPlace(outside, key) === null) entries.push(`[hooks.state.${key}]\nenabled = false`);
-      dropped.push({ item: `${event}: ${script} in ${tildeOf(file, ctx)}`, reason: 'second DashClaw registration of a hook config.toml already runs; switched off in hooks.state, because two claims on one action block every tool call' });
+      dropped.push({ item: `${event}: ${script} in ${tildeOf(file, ctx)}`, reason: reason || 'second DashClaw registration of a hook config.toml already runs; switched off in hooks.state, because two claims on one action block every tool call' });
     }
 
     const body = [...renderHookTables(events), ...(entries.length ? [entries.join('\n\n')] : [])].join('\n').trimEnd();

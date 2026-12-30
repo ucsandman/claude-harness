@@ -9,6 +9,13 @@ Agnostic-AI is the operating system; your overlay is your user profile. The over
 | `overlay/profile.md` | `npm run sync` (engine/sync/claude-md.cjs) | your private section of `CLAUDE.md`: who you are, your ALWAYS/NEVER lines, machine notes. Appended after the public rules, inside `<!-- agnostic:profile -->` markers |
 | `overlay/context-graph.json` | `engine/hooks/context-graph.cjs` | your context roots (memory store, private docs) and budgets; replaces the portable default entirely |
 | `overlay/gates.json` | `tools/gates/freeze.cjs` | extra harness roots and frozen files (a product repository whose hooks this machine also freezes). Merged into the repository manifest; never removes anything |
+| `overlay/codex-windows.json` | Codex hook port on Windows | optional Impeccable launcher pin for the [Windows hook repair](codex-adapters.md) |
+
+For an enabled Impeccable installation, the optional `impeccable` object holds
+`version`, `manifestSha256` and `launcherSha256`. Review `hooks/hooks.json` and
+`skills/impeccable/scripts/impeccable.cmd` in the installed plugin first. Pin
+their lowercase SHA-256 file digests in that order. The porter requires one
+cached version and both matching files. Review the pin again after an upgrade.
 
 The `CLAUDE_CONFIG_DIR` environment variable moves the Claude home, and the overlay with it.
 

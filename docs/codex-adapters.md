@@ -46,3 +46,18 @@ Codex runs the shared guards from generated hooks in `~/.codex/config.toml`. Thr
 
 `secret-guard.cjs` scans patch additions and move destinations. Placeholder matches
 do not suppress later credential matches. `rm-guard.cjs` checks patch deletions.
+
+## Repeated hook failures after importing Claude settings
+
+Codex can load both `hooks.json` and `config.toml`. The imported copy of
+`gate-freeze.cjs` lacks its repository-relative dependency. Raw `rtk hook claude`
+can also request a rewrite without the permission decision Codex requires.
+The port disables those two imports only when the corresponding script exists
+and the generated matcher covers the imported tools. It retains the original
+trust records and leaves custom commands alone.
+
+On Windows, Impeccable can pass a POSIX command to PowerShell. The optional
+[private overlay](private-overlay.md) selects the reviewed Windows launcher.
+Run `node engine/harness/cli.cjs apply --to codex --dry-run` to preview,
+then repeat without `--dry-run`. Start a fresh Codex session and verify a
+shell command and a file edit. Existing sessions can retain old registrations.

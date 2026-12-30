@@ -189,6 +189,7 @@ function apply(options = {}) {
 
     const ctx = {
       target,
+      claudeHome: registry.find((t) => t.id === 'claude')?.home,
       bundle,
       port,
       home,

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### 2026-12-30: Codex hook failures after a Claude import
+
+- The Codex porter recognizes duplicate gate-freeze and RTK registrations
+  when the generated hooks cover the same tools. Custom hooks keep their trust.
+- Windows users can pin Impeccable's native launcher in their private overlay
+  for session start, file edits and stop. See [Codex adapters](docs/codex-adapters.md).
+
 ### 2026-12-29: the nightly meditation refuses to start on an ended login
 
 - `jobs/meditation/run-nightly.sh`: starts only when `claude auth status`
