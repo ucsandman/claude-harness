@@ -90,9 +90,10 @@ function stateForTier(tier) {
   }
 }
 
+const { eligibleSightingDays } = require('./evidence-day.cjs');
+
 function distinctDays(item) {
-  const days = item && Array.isArray(item.sightingDays) ? item.sightingDays : [];
-  return new Set(days.filter(d => typeof d === 'string' && d)).size;
+  return eligibleSightingDays(item).length;
 }
 
 function meetsRuleGate(item) {
@@ -179,6 +180,7 @@ module.exports = {
   IllegalTransitionError,
   stateOf,
   stateForTier,
+  distinctDays,
   meetsRuleGate,
   canTransition,
   assertTransition,

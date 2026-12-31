@@ -14,10 +14,10 @@
 
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const os = require('os');
 const { auditRuleBudget, pushToExamples, MAX_CORE_PRINCIPLES } = require('./prune.cjs');
-const { stateOf, canTransition, assertTransition, allowedNext } = require('./ladder.cjs');
+const { hashFingerprint, evidenceDay, correctionDay, eligibleSightingDays, needsSourceEvidence, setEvidenceDays } = require('./evidence-day.cjs');
+const { stateOf, distinctDays, canTransition, assertTransition, allowedNext } = require('./ladder.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const STORAGE = process.env.AGNOSTIC_STORAGE || path.join(ROOT, 'storage');
@@ -29,10 +29,6 @@ const DELETED_FILE = path.join(STORAGE, 'deleted-candidates.json');
 const CORE_RULES_FILE = path.join(ROOT, 'core', 'rules', 'global-rules.md');
 const LEARNED_HEADING = '## Learned Rules (Self-Promoted via Distillation Ladder)';
 
-function hashFingerprint(text) {
-  const normalized = text.toLowerCase().replace(/[^a-z0-9]/g, ' ').replace(/\s+/g, ' ').trim();
-  return crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 16);
-}
 
 function loadCandidates() {
   if (!fs.existsSync(CANDIDATES_FILE)) return new Map();
@@ -79,40 +75,34 @@ function harvestCorrections() {
     try {
       const ev = JSON.parse(line);
       // A line with no correction text is a log entry, not a candidate.
-      // A line with no correction text is a log entry, not a candidate.
       if (ev && typeof ev.correction === 'string' && ev.correction.trim()) events.push(ev);
     } catch (_) {}
   }
   return events;
 }
 
-function harvestRepoErrors() {
-  const errors = [];
+function harvestRepoErrors(content) {
   const errorsMd = path.join(ROOT, 'docs', 'ERRORS.md');
-  if (fs.existsSync(errorsMd)) {
-    const content = fs.readFileSync(errorsMd, 'utf8');
-    const sections = content.split(/^###\s+/m).slice(1);
-    for (const sec of sections) {
-      const lines = sec.trim().split('\n');
-      const title = lines[0];
-      errors.push({
-        type: 'documented_error',
-        title,
-        text: sec,
-        date: new Date().toISOString().slice(0, 10)
-      });
-    }
+  if (content === undefined) content = fs.existsSync(errorsMd) ? fs.readFileSync(errorsMd, 'utf8') : '';
+  const errors = [];
+  // Current ERROR entries are dated H2 headings; older H3 entries remain
+  // reviewable, but an undated heading supplies no independent sighting day.
+  for (const match of content.matchAll(/^(#{2,3})[ \t]+([^\r\n]+)$/gm)) {
+    const title = match[2].trim();
+    const prefix = /^(\d{4}-\d{2}-\d{2})(?=\s|$)/.exec(title);
+    if (match[1] === '##' && !prefix) continue;
+    errors.push({ title, date: prefix ? evidenceDay(prefix[1]) : null });
   }
   return errors;
 }
 
-function runDistillation() {
-  const today = new Date().toISOString().slice(0, 10);
+function runDistillation({ now = new Date(), errorsMd } = {}) {
+  const today = now.toISOString().slice(0, 10);
   console.log(`[Distill] Starting daily self-maintenance run for ${today}...`);
 
   const candidates = loadCandidates();
   const corrections = harvestCorrections();
-  const repoErrors = harvestRepoErrors();
+  const repoErrors = harvestRepoErrors(errorsMd);
   const deleted = loadDeletedIds();
 
   const observations = [];
@@ -121,23 +111,34 @@ function runDistillation() {
   const examplesMigrated = [];
   const refusedItems = [];
 
+  // Rebuild direct source evidence instead of trusting a legacy tally.
+  // A previously scanned source that now has no records contributes no days.
+  const correctionEvidence = new Map();
+  const errorEvidence = new Map();
+  function recordEvidence(map, fp, day) {
+    if (!map.has(fp)) map.set(fp, []);
+    if (day) map.get(fp).push(day);
+  }
+
   // 1. Process Corrections
   for (const cor of corrections) {
     const fp = hashFingerprint(cor.correction);
+    const day = correctionDay(cor);
     // Tombstoned is terminal (LADDER_TRANSITIONS.tombstoned is []): a deleted id never comes back.
     if (deleted.has(fp)) continue;
+    recordEvidence(correctionEvidence, fp, day);
     const existing = candidates.get(fp) || {
       id: fp,
       text: cor.correction,
-      firstSeen: today,
+      firstSeen: day || today,
       sightingDays: [],
       tier: 0,
       client: cor.client,
       repo: cor.repo
     };
 
-    if (!existing.sightingDays.includes(today)) {
-      existing.sightingDays.push(today);
+    if (day && !existing.sightingDays.includes(day)) {
+      existing.sightingDays.push(day);
     }
     candidates.set(fp, existing);
     observations.push(existing);
@@ -148,24 +149,38 @@ function runDistillation() {
     const fp = hashFingerprint(err.title);
     // Tombstoned is terminal (LADDER_TRANSITIONS.tombstoned is []): a deleted id never comes back.
     if (deleted.has(fp)) continue;
+    recordEvidence(errorEvidence, fp, err.date);
     const existing = candidates.get(fp) || {
       id: fp,
       text: err.title,
-      firstSeen: today,
+      firstSeen: err.date || today,
       sightingDays: [],
       tier: 0,
       client: 'all'
     };
-    if (!existing.sightingDays.includes(today)) {
-      existing.sightingDays.push(today);
+    if (err.date && !existing.sightingDays.includes(err.date)) {
+      existing.sightingDays.push(err.date);
     }
     candidates.set(fp, existing);
+  }
+
+  for (const [id, item] of candidates) {
+    if (correctionEvidence.has(id) || item.verifiedEvidenceDays?.distillCorrections) {
+      setEvidenceDays(item, 'distillCorrections', correctionEvidence.get(id) || []);
+    }
+    if (errorEvidence.has(id) || item.verifiedEvidenceDays?.documentedErrors) {
+      setEvidenceDays(item, 'documentedErrors', errorEvidence.get(id) || []);
+    }
   }
 
   // 3. Collect Tier 2 Candidates
   const rawRuleCandidates = [];
   for (const [id, item] of candidates.entries()) {
-    const count = item.sightingDays.length;
+    const count = distinctDays(item);
+    if (needsSourceEvidence(item) && count < 3 && item.sightingDays.length >= 3 &&
+        ['observation', 'fact', 'proposed'].includes(stateOf(item))) {
+      refusedItems.push({ item, reason: 'Legacy sighting history needs source verification; only verified event dates count.' });
+    }
 
     // Gate 0 -> 1: Repo Fact (Single sighting with named repo context)
     if (stateOf(item) === 'observation' && item.repo && count >= 1) {
@@ -237,7 +252,7 @@ function runDistillation() {
   } else {
     for (const r of candidateRules) {
       proposalMd += `### Proposed Rule: \`${r.text}\`\n`;
-      proposalMd += `- **Sightings (${r.sightingDays.length} days):** ${r.sightingDays.join(', ')}\n`;
+      proposalMd += `- **Sightings (${eligibleSightingDays(r).length} days):** ${eligibleSightingDays(r).join(', ')}\n`;
       proposalMd += `- **Client / Source:** ${r.client}\n`;
       proposalMd += `- **Proposed Action:** Append to \`core/rules/global-rules.md\` and run \`node engine/sync/sync.cjs\`\n\n`;
     }

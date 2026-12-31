@@ -24,7 +24,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const crypto = require('crypto');
+const { hashFingerprint, evidenceDay, correctionDay, setEvidenceDays, DIRECT_SOURCES } = require('../distill/evidence-day.cjs');
 const { stateOf, stateForTier, assertTransition } = require('../distill/ladder.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -37,10 +37,6 @@ const HOME = os.homedir();
 const DRY_RUN = process.argv.includes('--dry-run');
 const STATS_ONLY = process.argv.includes('--stats');
 
-function hashFingerprint(text) {
-  const normalized = text.toLowerCase().replace(/[^a-z0-9]/g, ' ').replace(/\s+/g, ' ').trim();
-  return crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 16);
-}
 
 function loadDeletedIds() {
   if (!fs.existsSync(DELETED_FILE)) return new Set();
@@ -184,7 +180,7 @@ function harvestClaudeErrorLog() {
       if (!text || text.length < 10) continue;
 
       const fp = hashFingerprint(text);
-      const day = entry.day || entry.ts?.slice(0, 10) || new Date().toISOString().slice(0, 10);
+      const day = evidenceDay(entry.day ?? entry.ts);
 
       // Map error-log kinds to tiers
       let tier = 0;
@@ -200,8 +196,8 @@ function harvestClaudeErrorLog() {
       items.push({
         id: fp,
         text,
-        firstSeen: day,
-        sightingDays: [day],
+        firstSeen: day || new Date().toISOString().slice(0, 10),
+        sightingDays: day ? [day] : [],
         tier,
         client: 'claude-code',
         source: 'error-log',
@@ -232,13 +228,13 @@ function harvestClaudeCorrections() {
       if (!text || text.length < 5) continue;
 
       const fp = hashFingerprint(text);
-      const day = entry.ts?.slice(0, 10) || new Date().toISOString().slice(0, 10);
+      const day = correctionDay(entry);
 
       items.push({
         id: fp,
         text,
-        firstSeen: day,
-        sightingDays: [day],
+        firstSeen: day || new Date().toISOString().slice(0, 10),
+        sightingDays: day ? [day] : [],
         tier: 0,
         client: 'claude-code',
         source: 'corrections',
@@ -385,8 +381,8 @@ function harvestWesErrorLog() {
         items.push({
           id: fp,
           text,
-          firstSeen: entry.date || entry.ts?.slice(0, 10),
-          sightingDays: [entry.date || entry.ts?.slice(0, 10)],
+          firstSeen: evidenceDay(entry.date ?? entry.ts) || new Date().toISOString().slice(0, 10),
+          sightingDays: [evidenceDay(entry.date ?? entry.ts)].filter(Boolean),
           tier: 0,
           client: 'human',
           source: 'wes-error-log',
@@ -419,14 +415,14 @@ function harvestHarnessCorrections() {
       const text = (entry.correction || '').trim();
       if (text.length < 5) continue;
 
-      const day = String(entry.timestamp || entry.ts || '').slice(0, 10) || new Date().toISOString().slice(0, 10);
+      const day = correctionDay(entry);
       const client = entry.client || 'unknown';
 
       items.push({
         id: hashFingerprint(text),
         text,
-        firstSeen: day,
-        sightingDays: [day],
+        firstSeen: day || new Date().toISOString().slice(0, 10),
+        sightingDays: day ? [day] : [],
         tier: 0,
         client,
         source: 'harness-corrections',
@@ -457,12 +453,17 @@ function deduplicateAndMerge(allItems, seedMap) {
     });
   }
 
+  const directEvidence = new Map();
   for (const item of allItems) {
     // Strictly exclude any candidate that was deleted/tombstoned by the user
     if (deletedIds.has(item.id) || deletedIds.has(hashFingerprint(item.text))) {
       continue;
     }
 
+    if (DIRECT_SOURCES.has(item.source)) {
+      if (!directEvidence.has(item.id)) directEvidence.set(item.id, []);
+      directEvidence.get(item.id).push(...item.sightingDays);
+    }
     const existing = map.get(item.id);
     if (existing) {
       // Merge sighting days
@@ -488,6 +489,11 @@ function deduplicateAndMerge(allItems, seedMap) {
     }
   }
 
+  for (const [id, item] of map) {
+    if (directEvidence.has(id) || item.verifiedEvidenceDays?.harvestDirect) {
+      setEvidenceDays(item, 'harvestDirect', directEvidence.get(id) || []);
+    }
+  }
   return map;
 }
 

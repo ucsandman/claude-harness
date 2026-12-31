@@ -262,7 +262,7 @@ async function run() {
   await test('Distill: legacy/partial records do not crash runDistillation', () => {
     const tmpDir = makeTmpDir('agnostic-distill-fixture-');
     const saved = { storage: process.env.AGNOSTIC_STORAGE, examples: process.env.AGNOSTIC_EXAMPLES_DIR };
-    const distillModules = ['../distill/distill.cjs', '../distill/prune.cjs'];
+    const distillModules = ['../distill/distill.cjs', '../distill/prune.cjs', '../harvest/harvest.cjs'];
     process.env.AGNOSTIC_STORAGE = tmpDir;
     process.env.AGNOSTIC_EXAMPLES_DIR = path.join(tmpDir, 'examples');
     fs.writeFileSync(
@@ -278,7 +278,90 @@ async function run() {
     );
     try {
       for (const m of distillModules) delete require.cache[require.resolve(m)];
-      const digest = require('../distill/distill.cjs').runDistillation();
+      const { runDistillation, hashFingerprint, approveCandidate } = require('../distill/distill.cjs');
+      const { meetsRuleGate } = require('../distill/ladder.cjs');
+      const correction = 'a real correction worth keeping';
+      const repeat = 'distinct observational evidence across three days';
+      const undated = 'legacy correction with no source date';
+      const invalid = 'correction carrying invalid source dates';
+      const tombstone = 'deleted correction remains deleted';
+      const legacyPolluted = 'legacy correction falsely counted three maintenance days';
+      const legacyFact = 'legacy fact falsely counted three maintenance days';
+      const orphan = 'legacy observation with no remaining original source';
+      const approved = 'already approved historical rule must remain approved';
+      const legacyDays = ['2026-08-23', '2026-08-24', '2026-08-25'];
+      const legacyRows = [
+        { text: legacyPolluted, tier: 2 },
+        { text: legacyFact, tier: 1 },
+        { text: orphan, tier: 1, source: 'harness-corrections' },
+        { text: approved, tier: 2, promoted: true }
+      ].map(row => ({ ...row, id: hashFingerprint(row.text), sightingDays: legacyDays }));
+      fs.appendFileSync(path.join(tmpDir, 'candidates.jsonl'), legacyRows.map(r => JSON.stringify(r)).join('\n') + '\n');
+      // The existing direct-approval route must also fail closed before any rescan.
+      assert.strictEqual(approveCandidate(hashFingerprint(legacyPolluted)).reason, 'illegal_transition');
+      const events = [
+        { ts: '2026-08-20', correction },
+        { timestamp: '2026-08-20T12:34:56.789Z', correction },
+        { timestamp: '2026-08-20T23:01:02-04:00', correction: repeat },
+        { ts: '2026-08-21', correction: repeat },
+        { ts: '2026-08-22T00:00:00Z', correction: repeat },
+        { correction: undated },
+        { ts: '2026-02-30', correction: invalid },
+        { ts: '2026-08-20junk', correction: invalid },
+        { ts: 'not a date', correction: invalid },
+        { ts: '2026-08-20', correction: tombstone },
+        { ts: '2026-08-20', correction: legacyPolluted },
+        { ts: '2026-08-20', correction: legacyFact }
+      ];
+      fs.appendFileSync(path.join(tmpDir, 'corrections.jsonl'), events.map(e => JSON.stringify(e)).join('\n') + '\n');
+      fs.writeFileSync(path.join(tmpDir, 'deleted-candidates.json'), JSON.stringify([hashFingerprint(tombstone)]));
+      const legacyHeading = 'Legacy undated error';
+      const invalidHeading = '2026-02-30 - invalid documented error date';
+      const errorsMd = fs.readFileSync(path.join(ROOT, 'docs', 'ERRORS.md'), 'utf8') +
+        '\n### ' + legacyHeading + '\n### ' + invalidHeading + '\n';
+      let digest;
+      for (const day of ['2026-08-23', '2026-08-24', '2026-08-25']) {
+        digest = runDistillation({ now: new Date(day + 'T00:00:00Z'), errorsMd });
+      }
+      const sighting = text => digest.allCandidates.find(c => c.id === hashFingerprint(text));
+      assert.deepStrictEqual(sighting(correction).sightingDays, ['2026-08-20']);
+      assert.strictEqual(meetsRuleGate(sighting(correction)), false);
+      assert.deepStrictEqual(sighting(repeat).sightingDays, ['2026-08-20', '2026-08-21', '2026-08-22']);
+      assert.strictEqual(meetsRuleGate(sighting(repeat)), true);
+      for (const title of [undated, invalid, legacyHeading, invalidHeading]) {
+        assert.deepStrictEqual(sighting(title).sightingDays, [], title);
+        assert.strictEqual(meetsRuleGate(sighting(title)), false);
+      }
+      assert(!sighting(tombstone));
+      assert(legacyDays.every(day => sighting(legacyPolluted).sightingDays.includes(day)), 'preserve historical tally');
+      assert.deepStrictEqual(sighting(legacyPolluted).verifiedEvidenceDays.distillCorrections, ['2026-08-20']);
+      assert.strictEqual(meetsRuleGate(sighting(legacyPolluted)), false);
+      assert.strictEqual(meetsRuleGate(sighting(legacyFact)), false);
+      assert.strictEqual(sighting(legacyFact).tier, 1);
+      assert(!digest.candidateRules.some(c => c.id === hashFingerprint(legacyFact)));
+      assert(!digest.examplesMigrated.some(e => e.item.id === hashFingerprint(legacyFact)));
+      assert.strictEqual(meetsRuleGate(sighting(orphan)), false);
+      assert.strictEqual(approveCandidate(hashFingerprint(legacyPolluted)).reason, 'illegal_transition');
+      assert(digest.refusedItems.some(r => r.item.id === hashFingerprint(legacyPolluted)));
+      assert.strictEqual(sighting(approved).promoted, true);
+      assert.deepStrictEqual(sighting(approved).sightingDays, legacyDays);
+      assert.strictEqual(meetsRuleGate({ sightingDays: ['2026-08-20', '2026-02-30', 'bogus'] }), false);
+      const actualHeading = /^## (2026-12-29 .+)$/m.exec(errorsMd)[1];
+      assert.deepStrictEqual(sighting(actualHeading).sightingDays, ['2026-12-29']);
+      const repeatId = hashFingerprint(repeat);
+      const rulesPath = path.join(tmpDir, 'rules.md');
+      const ruleContents = '# Rules\n\n## Learned Rules (Self-Promoted via Distillation Ladder)\n\n- **L1 (2026-08-20) — existing approved claim**\n';
+      fs.writeFileSync(rulesPath, ruleContents);
+      const harvest = require('../harvest/harvest.cjs');
+      assert.strictEqual(meetsRuleGate(harvest.updateCandidate(repeatId, { text: repeat.toUpperCase() })), true, 'equivalent normalized text remains eligible');
+      const edited = harvest.updateCandidate(repeatId, { text: 'an unrelated claim with inherited valid dates' });
+      assert.strictEqual(meetsRuleGate(edited), false);
+      assert.strictEqual(approveCandidate(repeatId, rulesPath).reason, 'illegal_transition');
+      digest = runDistillation({ now: new Date('2026-08-26T00:00:00Z'), errorsMd });
+      assert.strictEqual(meetsRuleGate(sighting(repeat)), false, 're-harvest must not credit old evidence to edited text');
+      assert.strictEqual(approveCandidate(repeatId, rulesPath).reason, 'illegal_transition');
+      assert.strictEqual(fs.readFileSync(rulesPath, 'utf8'), ruleContents);
+      assert.strictEqual(sighting(approved).promoted, true);
       assert(digest.allCandidates.some(c => c.id === 'legacy01'), 'legacy candidate must survive the run');
       assert(digest.allCandidates.every(c => Array.isArray(c.sightingDays)), 'every stored candidate needs a sightingDays array');
       assert(digest.allCandidates.every(c => typeof c.text === 'string'), 'no textless candidate may be stored');
@@ -498,7 +581,26 @@ async function run() {
     );
     try {
       delete require.cache[require.resolve(mod)];
-      captureLog(() => require(mod).runHarvest());
+      const records = [
+        { ts: '2026-08-20', correction },
+        { ts: '2026-08-21', correction },
+        { timestamp: '2026-08-22T10:00:00.000Z', correction },
+        { correction: 'Unknown timestamp observation' },
+        { timestamp: '2026-02-30', correction: 'Unknown timestamp observation' },
+        { ts: '2026-08-20garbage', correction: 'Unknown timestamp observation' }
+      ];
+      fs.appendFileSync(path.join(tmpDir, 'corrections.jsonl'), records.map(e => JSON.stringify(e)).join('\n') + '\n');
+      const harvest = require(mod);
+      const badText = 'Unknown timestamp observation';
+      const { hashFingerprint } = require('../distill/distill.cjs');
+      const { meetsRuleGate } = require('../distill/ladder.cjs');
+      const oldDays = ['2026-08-23', '2026-08-24', '2026-08-25'];
+      fs.writeFileSync(path.join(tmpDir, 'candidates.jsonl'), JSON.stringify({
+        id: hashFingerprint(badText), text: badText, source: 'harness-corrections', tier: 1,
+        sightingDays: oldDays
+      }) + '\n');
+      captureLog(() => harvest.runHarvest());
+      captureLog(() => harvest.runHarvest());
       const stored = fs.readFileSync(path.join(tmpDir, 'candidates.jsonl'), 'utf8')
         .trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
       const item = stored.find(c => c.text === correction);
@@ -506,6 +608,12 @@ async function run() {
       assert.strictEqual(item.kind, 'correction', 'it must be normalised as a correction');
       assert.strictEqual(item.client, 'codex', 'the client that made the correction must survive');
       assert.strictEqual(item.firstSeen, '2026-08-20', 'the record timestamp must become the sighting day');
+      assert.deepStrictEqual(item.sightingDays, ['2026-08-20', '2026-08-21', '2026-08-22']);
+      const bad = stored.find(c => c.text === badText);
+      assert.deepStrictEqual(bad.sightingDays, oldDays);
+      assert.deepStrictEqual(bad.verifiedEvidenceDays.harvestDirect, []);
+      assert.strictEqual(meetsRuleGate(bad), false);
+      assert.strictEqual(meetsRuleGate(item), true);
     } finally {
       if (saved === undefined) delete process.env.AGNOSTIC_STORAGE;
       else process.env.AGNOSTIC_STORAGE = saved;
