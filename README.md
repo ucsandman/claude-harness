@@ -44,7 +44,7 @@ as verified.
 - [Scheduled jobs and the learning loop](#scheduled-jobs-and-the-learning-loop)
 - [Porting to twenty clients](#porting-to-twenty-clients)
 - [Health checks](#health-checks)
-- [Optional Supermemory v5 recall](docs/supermemory.md)
+- [Optional Supermemory: reviewed shared recall and isolated projects](docs/supermemory.md)
 - [What is shared, what stays private](#what-is-shared-what-stays-private)
 - [Commands](#commands)
 - [Documentation](#documentation)
@@ -312,6 +312,8 @@ repository of your own) holds `profile.md` (the private section of
 Claude home. `CLAUDE.md` has one writer, `npm run sync`. The doctor fails when
 a tracked file here carries your account's home path.
 [docs/private-overlay.md](docs/private-overlay.md).
+
+[Supermemory recall](docs/supermemory.md) verifies shared sources read-only. Project namespaces stay separate.
 
 ## Commands
 

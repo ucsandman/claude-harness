@@ -223,6 +223,7 @@
   },
   "mcp": {
     "exclude": {
+      "supermemory": "Each client uses its own reviewed read-only adapter and personal authorization. Never copy another runtime's login path.",
       "xapi": "X keeps one live OAuth grant per (client_id, user); a second client needs its own X app and consent, not a copied config",
       "dashclaw-local": "each client gets its own DashClaw server entry from `dashclaw install <client>`"
     }

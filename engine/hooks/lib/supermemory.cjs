@@ -10,6 +10,8 @@ const { PATTERNS } = require('./secret-patterns.cjs');
 const STARTUP_QUERY = 'Reviewed project decisions, verified engineering lessons, and durable implementation constraints';
 const MAX_CONTEXT_CHARS = 2400;
 const SOURCE = 'agnostic-curated-v1';
+const SHARED_NAMESPACE = 'sm_project_default';
+const WRITE_AUTHORIZATION = Symbol('curated public lesson');
 const NS = /^[a-zA-Z0-9_:-]{1,100}$/;
 const TIMEOUT_MS = 1200;
 const MAX_RESPONSE = 128 * 1024;
@@ -50,7 +52,7 @@ function scope(cwd, {home=os.homedir(),env=process.env}={}) {
       items.push({root,namespace:x.namespace,startupRecall:x.startupRecall===true,allowWrite:x.allowWrite===true});
     }
     const current=projectRoot(cwd);
-    const item=items.find(x=>x.root===current);
+    const item=items.find(x=>x.root===current && x.namespace!==SHARED_NAMESPACE);
     return item ? {...item,key:env.SUPERMEMORY_API_KEY} : null;
   } catch { return null; }
 }
@@ -59,7 +61,8 @@ function searchBody(query) {
     filter:{field:'source',operator:'eq',value:SOURCE},
     include:{documents:false,related:false,forgotten:false}, rerank:'none',rewriteQuery:false };
 }
-async function httpRequest(p, op, body, {fetchImpl=globalThis.fetch}={}) {
+async function httpRequest(p, op, body, {fetchImpl=globalThis.fetch,authorization}={}) {
+  if (p?.namespace===SHARED_NAMESPACE || op==='document' && authorization!==WRITE_AUTHORIZATION) throw Error('Read-only or unauthorized write');
   if (!p || typeof p.namespace!=='string' || !NS.test(p.namespace) ||
     !['search','document'].includes(op) || typeof p.key!=='string' || !p.key) throw Error('Invalid scoped request');
   const response=await fetchImpl('https://api.supermemory.ai/ns/'+encodeURIComponent(p.namespace)+'/'+op,{
@@ -75,13 +78,13 @@ async function httpRequest(p, op, body, {fetchImpl=globalThis.fetch}={}) {
   } finally { try { await reader.cancel(); } catch {} }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
-function requestSync(p,op,body) {
+function requestSync(p,op,body,lesson) {
   // Existing prompt dispatcher is synchronous. A bounded child avoids blocking indefinitely.
   // Key only in its environment; no prompt or lesson on the process command line.
   const childEnv={SUPERMEMORY_API_KEY:p.key};
   for(const name of ['SystemRoot','SYSTEMROOT','WINDIR','TEMP','TMP','HOME','USERPROFILE']) if(process.env[name]) childEnv[name]=process.env[name];
   const r=spawnSync(process.execPath,[__filename,'--transport'],{
-    input:JSON.stringify({namespace:p.namespace,op,body}),encoding:'utf8',env:childEnv,
+    input:JSON.stringify(op==='document' ? {op:'publish',lesson,confirmed:true} : {namespace:p.namespace,op,body}),encoding:'utf8',env:childEnv,cwd:p.root,
     windowsHide:true,timeout:op==='search'?1800:9500,maxBuffer:MAX_RESPONSE
   });
   if(r.error || r.status!==0) throw Error('Supermemory unavailable');
@@ -119,7 +122,7 @@ function recallForHook(evt, opts={}) {
     return formatResults((opts.request||requestSync)(p,'search',searchBody(query)));
   } catch { return ''; } // Local hooks remain operational on any external failure.
 }
-function publishLesson(cwd,lesson,opts={}) {
+function prepareLesson(cwd,lesson,opts={}) {
   const p=scope(cwd,opts);
   if(!p||!p.allowWrite||opts.confirmed!==true||!isObj(lesson)||lesson.approvedPublic!==true)throw Error('Public lesson export not enabled or confirmed');
   if(!safeText(lesson.content,1000)||lesson.content.includes(p.key)||!['operator','observed'].includes(lesson.provenance)||
@@ -127,18 +130,34 @@ function publishLesson(cwd,lesson,opts={}) {
     !Number.isFinite(Date.parse(lesson.observedAt))||Date.parse(lesson.observedAt)>Date.now())throw Error('Invalid public lesson');
   if(lesson.provenance==='observed'&&(!Number.isInteger(lesson.signals)||!Number.isInteger(lesson.sessions)||lesson.signals<3||lesson.sessions<2||lesson.sessions>lesson.signals))throw Error('Recurrence gate not met');
   const id='agnostic-'+crypto.createHash('sha256').update(lesson.content).digest('hex').slice(0,40);
-  const result=(opts.request||requestSync)(p,'document',{id,content:lesson.content,date:lesson.observedAt,taskType:'memory',
-    metadata:{source:SOURCE,provenance:lesson.provenance,observedAt:lesson.observedAt}});
+  return {p,body:{id,content:lesson.content,date:lesson.observedAt,taskType:'memory',
+    metadata:{source:SOURCE,provenance:lesson.provenance,observedAt:lesson.observedAt}}};
+}
+function publishLesson(cwd,lesson,opts={}) {
+  const {p,body}=prepareLesson(cwd,lesson,opts);
+  const result=opts.request ? opts.request(p,'document',body) : requestSync(p,'document',body,lesson);
   if(!isObj(result)||typeof result.id!=='string'||!['queued','extracting','chunking','embedding','indexing','done'].includes(result.status))throw Error('Lesson acceptance not confirmed');
-  return {id,status:result.status}; // No provider text, key, or content in logs.
+  return {id:body.id,status:result.status}; // No provider text, key, or content in logs.
 }
 async function cli() {
   try {
     const op=process.argv[2];
     const input=fs.readFileSync(0,'utf8').replace(/^\uFEFF/,'');
-    if(op==='--transport') {
-      const p=JSON.parse(input);
-      const data=await httpRequest({namespace:p.namespace,key:process.env.SUPERMEMORY_API_KEY},p.op,p.body);
+    if(op==='--transport'&&process.argv.length===3) {
+      const payload=JSON.parse(input);
+      if(!isObj(payload))throw Error('Invalid transport');
+      let data;
+      if(payload.op==='publish'&&Object.keys(payload).every(k=>['op','lesson','confirmed'].includes(k))) {
+        const {p,body}=prepareLesson(process.cwd(),payload.lesson,{confirmed:payload.confirmed});
+        data=await httpRequest(p,'document',body,{authorization:WRITE_AUTHORIZATION});
+      } else {
+        const p=scope(process.cwd());
+        if(!p||payload.op!=='search'||payload.namespace!==p.namespace||
+          !Object.keys(payload).every(k=>['namespace','op','body'].includes(k))||
+          !isObj(payload.body)||!safeText(payload.body.query,240)||
+          JSON.stringify(payload.body)!==JSON.stringify(searchBody(payload.body.query)))throw Error('Invalid scoped search');
+        data=await httpRequest(p,'search',payload.body);
+      }
       process.stdout.write(JSON.stringify(data)); return;
     }
     if(op==='publish'&&process.argv.length===4&&process.argv[3]==='--confirm-public') {
@@ -153,4 +172,4 @@ async function cli() {
   }catch { console.error('Supermemory request not completed. Local memory unchanged.');process.exitCode=1; }
 }
 if(require.main===module)cli();
-module.exports={scope,recallForHook,publishLesson,httpRequest,formatResults,STARTUP_QUERY,MAX_CONTEXT_CHARS};
+module.exports={scope,canonical,recallForHook,publishLesson,httpRequest,formatResults,STARTUP_QUERY,MAX_CONTEXT_CHARS,SHARED_NAMESPACE};
