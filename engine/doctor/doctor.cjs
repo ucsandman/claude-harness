@@ -171,6 +171,7 @@ check('orphan-hooks', 'every hook file is registered or required somewhere', () 
     ...settingsHooks().map((h) => h.command),
     fs.readFileSync(path.join(ROOT, 'core', 'port.json'), 'utf8'),
     fs.readFileSync(path.join(ROOT, 'engine', 'setup', 'first-run.cjs'), 'utf8'),
+    fs.readFileSync(path.join(ROOT, 'engine', 'sync', 'feedback.cjs'), 'utf8'),
     ...fs.readdirSync(dir).filter((f) => f.endsWith('.cjs')).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')),
     ...(fs.existsSync(path.join(dir, 'adapters')) ? fs.readdirSync(path.join(dir, 'adapters')).map((f) => fs.readFileSync(path.join(dir, 'adapters', f), 'utf8')) : []),
     ...['jobs', 'git-hooks'].flatMap((d) => { const p = path.join(ROOT, d); return fs.existsSync(p) ? fs.readdirSync(p, { recursive: true }).map((f) => { try { return fs.readFileSync(path.join(p, String(f)), 'utf8'); } catch (_) { return ''; } }) : []; }),

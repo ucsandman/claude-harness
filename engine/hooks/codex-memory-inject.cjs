@@ -78,7 +78,11 @@ function main() {
   const parts = [];
   try {
     const feedback = require('./lib/codex-feedback.cjs').readFeedback();
-    if (feedback) parts.push('# Local feedback (~/.codex/feedback.md) — read first, lessons only', feedback, '');
+    if (feedback) {
+      let location = '~/.codex/feedback.md';
+      try { fs.lstatSync(path.join(HOME, '.agnostic', 'feedback.md')); location = '~/.agnostic/feedback.md'; } catch {}
+      parts.push(`# Local feedback (${location}) — read first, lessons only`, feedback, '');
+    }
   } catch { /* An unavailable feedback file must not suppress project memory. */ }
   parts.push(
     '# Shared memory (same files Claude Code reads and writes; not a copy)',

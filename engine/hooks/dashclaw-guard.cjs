@@ -240,7 +240,7 @@ if (require.main === module) {
       const result = await handleGuard(payload);
       process.stdout.write(JSON.stringify(formatHookOutput(normalizePayload(payload).client, result)) + '\n');
       if (result.decision === 'deny' || result.permissionDecision === 'deny' || result.allowed === false) {
-        try { if (payload.turn_id) require('./lib/codex-feedback.cjs').record('dashclaw'); } catch {}
+        try { require('./lib/guard-feedback.cjs').recordFor(payload, 'dashclaw'); } catch {}
         process.stderr.write((result.reason || 'Action denied by safety policy.') + '\n');
         process.exit(2);
       }

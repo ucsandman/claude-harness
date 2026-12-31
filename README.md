@@ -128,7 +128,7 @@ The three places in full, with the storage layout and the adapter contract:
 
 ## Guards
 
-`engine/hooks/` holds 41 hooks: 38 Node, 2 Python, 1 PowerShell. They run on
+`engine/hooks/` holds 43 hooks (40 Node, 2 Python, 1 PowerShell). They run on
 Claude Code's events (PreToolUse, PostToolUse, UserPromptSubmit, Stop,
 SessionStart, SubagentStart, PreCompact) and, through `engine/hooks/shim.cjs`,
 on every other client that has hooks. One file, `core/safety/guards.json`, is
@@ -151,6 +151,9 @@ Every guard has an override marker for the case it was not written for, and a
 probe under `engine/hooks/tests/` that makes it fail on purpose. The roster
 with markers: [docs/guards.md](docs/guards.md). Measured cost per event:
 [docs/hook-latency.md](docs/hook-latency.md).
+
+Agents read [lessons from blocked actions](docs/codex-adapters.md#learning-from-a-blocked-action)
+in `~/.agnostic/feedback.md` before work. Your notes stay local.
 
 ## Rules and context modules
 

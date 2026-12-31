@@ -62,6 +62,17 @@ function hooks(ctx) {
   const buckets = new Map(); // `${agyEvent} ${matcher ?? ''}` -> { event, matcher, handlers }
 
   for (const [event, groups] of Object.entries(ctx.bundle.hooks.events || {})) {
+    // Antigravity has no SessionStart. Carry just the shared reminder into
+    // PreInvocation, without running unrelated session hooks on every turn.
+    if (event === 'SessionStart') {
+      const feedback = (groups || []).flatMap(group => group.hooks || [])
+        .find(h => h.type === 'command' && I.scriptName(h.command) === 'feedback-start');
+      if (feedback) {
+        const key = 'PreInvocation ';
+        if (!buckets.has(key)) buckets.set(key, { event: 'PreInvocation', handlers: [] });
+        buckets.get(key).handlers.unshift(feedback);
+      }
+    }
     const agyEvent = EVENT_MAP[event];
     if (!agyEvent) { dropped.push({ item: `hook event ${event}`, reason: 'no Antigravity event (it has only PreToolUse, PostToolUse, PreInvocation, PostInvocation, Stop)' }); continue; }
     for (const group of groups || []) {

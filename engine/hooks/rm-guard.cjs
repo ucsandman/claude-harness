@@ -88,7 +88,7 @@ if (require.main === module) {
     const outside = deleted.filter(p => !disposable(path.resolve(input.cwd || process.cwd(), p)));
     if (outside.length && !OK.test(patch)) {
       logHit('deny-patch', outside.join(' '));
-      try { if (input.turn_id) require('./lib/codex-feedback.cjs').record('deletion'); } catch {}
+      try { require('./lib/guard-feedback.cjs').recordFor(input, 'deletion'); } catch {}
       deny('[rm-guard] Patch deletes non-disposable files: ' + outside.join(', ') + '. Obtain explicit operator confirmation before deletion; use the documented RM_OK marker after confirmation.');
     }
     process.exit(0);
@@ -103,7 +103,7 @@ if (require.main === module) {
     if (hit.targets.length && hit.targets.every(disposable)) continue;
     const what = hit.targets.length ? hit.targets.join(' ') : '(no literal target: pipeline or variable)';
     logHit('deny', seg);
-    try { if (input.turn_id) require('./lib/codex-feedback.cjs').record('deletion'); } catch {}
+    try { require('./lib/guard-feedback.cjs').recordFor(input, 'deletion'); } catch {}
     deny(`[rm-guard] recursive delete of ${what} is a hard stop (global rules: deleting files). Disposable targets pass on their own: the session scratchpad, or a path containing node_modules/dist/build/.next/out/coverage/__pycache__/.cache/tmp. For anything else, get Wes's yes for this exact path, then append \`# RM_OK: <why>\`.`);
     process.exit(0);
   }

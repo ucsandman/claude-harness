@@ -40,22 +40,38 @@ Codex runs the shared guards from generated hooks in `~/.codex/config.toml`. Thr
   Log `~/.agnostic/codex-delegate-guard.jsonl`, `--report`. Probe:
   `node engine/hooks/tests/codex-delegate-guard-probe.cjs` (29 checks, pass and fail both).
   Born 2026-09-05: 224 sessions, 33,407 shell calls, zero spawns since June.
-- `hooks/codex-memory-inject.cjs` — SessionStart. Loads `~/.codex/feedback.md` first, then the project map, the named
+- `hooks/codex-memory-inject.cjs` — SessionStart. Loads `~/.agnostic/feedback.md` first, then the project map, the named
   facts under `~/.agents/memory`, and `MEMORY.md` for the cwd's Claude project slug,
   using regular Markdown files contained within the memory roots.
 
 ## Learning from a blocked action
 
-The generated Codex instructions require reading feedback before planning or using tools.
+`npm run setup` creates an empty `~/.agnostic/feedback.md` for the current
+user. For an existing install, run `npm run sync` and `npm run port` after
+updating. Start a fresh session. Your lessons stay on your machine.
+
+Claude Code and Codex load the notes at startup. The hook adapters carry
+them to Gemini CLI, Cursor and Antigravity. Grok Build gets a global rule
+and a permission-denial listener. Other clients rely on instructions and
+local file access. Sync also updates existing OpenClaw workspace instructions
+under the home directory, Hermes' existing SOUL file and grok-dev's global
+instructions. Hosted agents without a local instruction surface need their
+own integration.
+
+The shared rules require reading feedback before planning or using tools.
+Codex uses its original `~/.codex/feedback.md` only until the shared store exists.
+Sync never imports private notes from another client. Review them before moving any.
 The local guards record a short situation and safer action at denial time, once per
-lesson. Only reviewed text from `engine/hooks/lib/codex-feedback.cjs` is written.
+lesson. Only reviewed text from `engine/hooks/lib/feedback.cjs` is written automatically.
 The recorder never copies payloads, paths or denial messages. For an uncovered
 hook or a new cause, the agent adds a sanitized note after checking the file.
 Lessons cannot grant permission. A recording failure leaves the guard decision intact.
 
 Startup includes up to 6,000 characters. The agent reads the file directly if the
 copy is missing or truncated. Keep the file under 64 KiB. Symlinks and hard links
-are rejected. Run `node --test engine/hooks/tests/codex-feedback.test.cjs` to check it.
+are rejected. Run `npm run test:feedback` for temporary-home checks of setup,
+denial handling, duplicate suppression, privacy and startup. Run
+`node engine/sync/feedback.cjs --check` to check local wiring without writing.
 
 `secret-guard.cjs` scans patch additions and move destinations. Placeholder matches
 do not suppress later credential matches. `rm-guard.cjs` checks patch deletions.

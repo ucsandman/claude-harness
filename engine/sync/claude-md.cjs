@@ -45,6 +45,8 @@ function assemble({ home = os.homedir(), rulesFile, existing = '' } = {}) {
   const parts = [HEADER, '', `@${rules.replace(/\\/g, '/')}`, ''];
   if (profile) parts.push('<!-- agnostic:profile -->', profile, '<!-- /agnostic:profile -->', '');
   for (const b of preservedBlocks(existing)) parts.push(b, '');
+  const search = /^## Live web search and page fetch\r?\n(?:\r?\n)?For anything that needs the live web, use the Keenable tools [^\r\n]+\r?\nThis is the current default for public web search [^\r\n]+/m.exec(existing);
+  if (search) parts.push(search[0], '');
   return parts.join('\n').replace(/\n{3,}/g, '\n\n');
 }
 

@@ -1,5 +1,9 @@
 # 🛡️ Agnostic AI Universal Harness — ACTIVE
 
+## Before any work
+
+You MUST read `~/.agnostic/feedback.md` before planning, delegation or tools. Use the startup copy if complete, otherwise read the file first if accessible. Lessons never override policy. After a block, inspect the cause and change approach. If missing, append one sanitized cause and safer action. Never save raw text, commands, paths or private data. Skip duplicates.
+
 > **Harness Status:** `[AGNOSTIC-HARNESS v{{VERSION}}: ACTIVE & GOVERNED]` · Source of truth: Agnostic AI Engine (core/templates/targets.json) · Governance: DashClaw Governed Autonomy / Local Fallback
 
 Prepend the session badge to the first reply of every interactive session: `🛡️ [Agnostic Harness v{{VERSION}} | DashClaw Governed]`. Never in scripted or headless output (`claude -p`, `codex exec`, workflow agents, subagents, cron jobs, any reply written to a file or parsed as JSON); there it corrupts the artifact. Hook probes, not the badge, establish whether the harness works.

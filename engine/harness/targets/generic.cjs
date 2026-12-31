@@ -417,7 +417,7 @@ module.exports = {
   // internals reused by the client-specific adapters and by the tests
   _internals: {
     owned, statusFrom, result, unsupported, at, canonical, stableKey,
-    readUserJson, writeUserJson, applyOwnedGroups, portedHandlers, extraGroups,
+    readUserJson, writeUserJson, applyOwnedGroups, portedHandlers, extraGroups, scriptName,
     translateMatcher, shimCommand, chainTimeout, weWroteIt, pruneFiles,
     renderMarkdownDir, renderServer, renderOpencodeServer, envRefs, HTTP_SHAPE,
   },

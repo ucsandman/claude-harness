@@ -101,7 +101,7 @@ function main() {
     const target = targets.map(p => path.resolve(data.cwd || lock.cwd || process.cwd(), p))
       .find(p => !isInside(p, lock.root));
     if (!target) return;
-    try { if (data.turn_id) require('./lib/codex-feedback.cjs').record('scope'); } catch {}
+    try { require('./lib/guard-feedback.cjs').recordFor(data, 'scope'); } catch {}
     process.stdout.write(JSON.stringify({
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',

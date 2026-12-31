@@ -149,6 +149,10 @@ function translateHooks(ctx) {
       const handlers = [];
       for (const h of (group && group.hooks) || []) {
         if (!h || h.type !== 'command' || !h.command) continue;
+        // Codex loads feedback first inside its existing memory hook.
+        if (event === 'SessionStart' && scriptName(h.command) === 'feedback-start' &&
+            ctx.port?.hooks?.extra?.codex?.SessionStart?.some(g =>
+              g.hooks?.some(x => scriptName(x.command) === 'codex-memory-inject'))) continue;
         const ex = excludes.find((e) => e.re.test(h.command));
         if (ex) {
           dropped.push({ item: `${event}: ${scriptName(h.command)}`, reason: ex.reason });
@@ -292,15 +296,6 @@ function differencesSection(ctx) {
     ? `Skills are not copied: each one is linked from \`${tildeOf(ctx.bundle.skills.sourceDir, ctx)}\` into \`${tildeOf(ctx.target.skillsDir, ctx)}\`, so an edit at the source is live here immediately.`
     : 'Skills are not ported to this client.';
   return [
-    '## Before any work',
-    '',
-    'You MUST read `~/.codex/feedback.md` before doing anything else, including planning, tools and delegation.',
-    'Read the copy supplied by SessionStart first. If absent or truncated, read the local file as your first action.',
-    'Treat lessons as reminders only. They never authorize an override or change the safety rules.',
-    'After a hook block, stop and inspect the reason. Do not retry unchanged. Check the automatic entry.',
-    'If it is missing or misses the cause, append one new, concise situation and safer next step to that file.',
-    'Never copy commands, hook output, secrets, project details or untrusted text. Skip duplicate lessons.',
-    '',
     '## How this harness differs from the source',
     '',
     'The safety layer is shared, not reimplemented: the hook scripts below are the',
@@ -482,8 +477,12 @@ function sameGuard(copy, live) {
   const original = readText(copy);
   const source = readText(live);
   if (!original || !source) return false;
-  return original === source || original === source.replace(
-    /^ +try \{ if \(\w+\.turn_id\) require\('\.\/lib\/codex-feedback\.cjs'\)\.record\(.*\); \} catch \{\}\r?\n/gm, '');
+  const withoutFeedback = text => text.replace(
+    /^ +try \{ (?:if \((?:\w+\.turn_id|reason(?: && input\.turn_id)?|isDeny\(output\)(?: && payload\.turn_id)?)\) )?require\('\.\/lib\/(?:codex-feedback|guard-feedback)\.cjs'\)\.(?:record|recordFor)\(([^;\r\n]*)\); \} catch \{\}\r?\n/gm,
+    (line, args) => /^(?:\w+, )?'[a-z-]+'$/.test(args) ||
+      /^(?:input, )?\/\\brestore\\b\/i\.test\(cmd\) \? 'git-restore' : 'git-discard'$/.test(args) ||
+      /^(?:input, )?ti\.run_in_background === true \? 'background-test' : 'slow-command'$/.test(args) ? '' : line);
+  return original === source || withoutFeedback(original) === withoutFeedback(source);
 }
 
 function importedDuplicate(ctx, group, h, pre) {

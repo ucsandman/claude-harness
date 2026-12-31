@@ -89,7 +89,7 @@ function log(kind, streak, sid, head) {
   } catch {}
 }
 function deny(reason) {
-  try { if (input.turn_id) require('./lib/codex-feedback.cjs').record('batch'); } catch {}
+  try { require('./lib/guard-feedback.cjs').recordFor(input, 'batch'); } catch {}
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }));
 }
 function report() {

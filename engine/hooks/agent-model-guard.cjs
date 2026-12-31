@@ -53,6 +53,7 @@ const HIERARCHY =
   ' per session, never a fleet or fan-out. Delegate the bulk to model:"opus" (VP — owns large tasks, instructs Sonnet/Haiku workers in its prompt), model:"sonnet" (manager — mid-size implementation/review/exploration), or model:"haiku" (level-1 worker — searches, mechanical edits, simple checks).';
 
 function deny(reason) {
+  try { require('./lib/guard-feedback.cjs').recordFor(data, 'agent-model'); } catch {}
   if (shadowRouting) shadowRouting("deny", [reason.slice(0, 60)]);
   process.stdout.write(
     JSON.stringify({

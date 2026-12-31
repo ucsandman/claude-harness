@@ -451,6 +451,7 @@ function main(payload = {}, opts = {}) {
     });
   }
   if (verdict.action !== 'deny') return '';
+  try { require('./lib/guard-feedback.cjs').recordFor(payload, 'capability'); } catch {}
   return JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',

@@ -269,6 +269,7 @@ function runChain(chain, payload) {
   let decision = null;
   let reason = '';
   let context = '';
+  let feedback = '';
   let updatedInput = null;
 
   for (const cmd of chain) {
@@ -297,14 +298,16 @@ function runChain(chain, payload) {
 
     const r = hso.permissionDecisionReason || (inner && (inner.permissionDecisionReason || inner.reason)) || stderr || '';
     const c = hso.additionalContext || (inner && inner.additionalContext) || (inner ? '' : stdout) || '';
-    if (c && !context) context = String(c);
+    // Keep the existing first context as well as the shared startup lessons.
+    if (c && cmd.some(part => /[/\\]feedback-start\.cjs$/.test(part))) feedback = String(c);
+    else if (c && !context) context = String(c);
 
     const u = hso.updatedInput || (inner && inner.updatedInput);
     if (u && typeof u === 'object' && Object.keys(u).length) updatedInput = Object.assign({}, updatedInput || {}, u);
 
     if (d === 'deny' || d === 'ask' || d === 'force_ask') { decision = d; reason = String(r); break; }
   }
-  return { decision, reason, context, updatedInput };
+  return { decision, reason, context: [feedback, context].filter(Boolean).join('\n\n'), updatedInput };
 }
 
 /** Claude tool_input keys -> the client's own keys, for a rewrite handed back. */

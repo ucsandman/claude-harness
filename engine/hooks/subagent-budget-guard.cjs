@@ -163,7 +163,7 @@ function allow(entry) {
 }
 
 function deny(reason, entry) {
-  try { if (data.turn_id) require('./lib/codex-feedback.cjs').record('budget'); } catch {}
+  try { require('./lib/guard-feedback.cjs').recordFor(data, 'budget'); } catch {}
   if (shadowBudget) shadowBudget("deny", [entry && entry.est ? "below-break-even" : "no-est-tag"]);
   log({ decision: "deny", ...entry });
   emit({

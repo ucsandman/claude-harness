@@ -18,6 +18,7 @@ const argv = process.argv.slice(2);
 const check = argv.includes('--check');
 
 const steps = [
+  ['feedback', ['engine/sync/feedback.cjs', ...(check ? ['--check'] : [])]],
   ['rules', ['engine/sync/sync.cjs', '--target', 'claude', ...(check ? ['--check'] : [])]],
   ['links', ['engine/setup/link.cjs', ...(check ? ['--check'] : [])]],
   ['CLAUDE.md', ['engine/sync/claude-md.cjs', ...(check ? ['--check'] : [])]],

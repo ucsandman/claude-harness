@@ -44,6 +44,9 @@ jobs:
       - name: Security-hook regression tests
         run: node engine/tests/reg-hooks.cjs
 
+      - name: Shared feedback and startup regression tests
+        run: npm run test:feedback
+
       - name: Hook wire-protocol regression tests
         run: node engine/tests/reg-hook-protocol.cjs
 
