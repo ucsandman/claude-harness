@@ -27,6 +27,7 @@ const RECURSIVE = /(?:^|[|;&\n]|\|\||&&|\$\(|`)\s*(?:sudo\s+)?(?:(?:grep|egrep|f
 const ROOT = /(^|[\s"'=])(\/c\/Projects|[A-Za-z]:[\\/]Projects|~|\$HOME|\$env:USERPROFILE|\/c\/Users\/[^\s\\/"']+|[A-Za-z]:[\\/]Users[\\/][^\s\\/"']+|[A-Za-z]:|\/c)[\\/]?(?=[\s"']|$)/m;
 
 function deny(reason) {
+  try { if (input.turn_id) require('./lib/codex-feedback.cjs').record(ti.run_in_background === true ? 'background-test' : 'slow-command'); } catch {}
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }));
 }
 function logHit(kind, cmd) {

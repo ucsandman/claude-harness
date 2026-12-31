@@ -41,11 +41,13 @@ if (OK.test(cmd)) { logHit('override', cmd); process.exit(0); }
 
 if (STASH.test(cmd)) {
   logHit('stash', cmd);
+  try { if (input.turn_id) require('./lib/codex-feedback.cjs').record('git-stash'); } catch {}
   deny('[git-tree-guard] git stash rewrites the working tree that other agents share. On 2026-09-03 a stash whose pop conflicted left a 25-file fix pass reverted under six concurrent agents. To prove a baseline, work on a copy: `git show HEAD:<path> > <scratchpad>/<name>` and run the test against the copy, or copy the tree to the scratchpad. Solo session and you understand the blast radius: append `# GIT_TREE_OK: <why>`.');
   process.exit(0);
 }
 if (DISCARD.test(cmd)) {
   logHit('discard', cmd);
+  try { if (input.turn_id) require('./lib/codex-feedback.cjs').record(/\brestore\b/i.test(cmd) ? 'git-restore' : 'git-discard'); } catch {}
   deny('[git-tree-guard] this git command discards or rewrites files in the shared working tree (checkout/restore of paths, reset --hard, clean). Another agent may be mid-edit in those files. Diff against a baseline with `git show <rev>:<path>` into the scratchpad instead. Deliberate solo use: append `# GIT_TREE_OK: <why>`.');
   process.exit(0);
 }

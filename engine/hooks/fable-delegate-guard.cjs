@@ -144,7 +144,8 @@ function sessionModel(payload = {}, opts = {}) {
 // A mutating word must stand as its own token: `--no-patch`, `dotnet-rm` and
 // `foo.patch` are not commands (2026-09-05: `git show --no-patch` was denied in a
 // real Codex session through the shared classifier).
-const MUTATING_WORDS = /(?<![-\w.\/])(rm|rmdir|mv|cp|mkdir|touch|chmod|chown|ln|patch|truncate|tee)\b/i;
+// A filename like rm-guard.cjs in a search is not an invocation of rm.
+const MUTATING_WORDS = /(?<![-\w.\/])(rm|rmdir|mv|cp|mkdir|touch|chmod|chown|ln|patch|truncate|tee)\b(?!-[\w])/i;
 const SED_INPLACE = /\bsed\s+(-[a-z]*\s+)*-[a-z]*i\b/i;
 // git and package installs are deliberately NOT here: committing, pushing and
 // installing are operator acts, not hands-on code writing, and guards.json
@@ -172,7 +173,11 @@ function isMutatingShell(command, opts = {}) {
   if (/\|\s*tee\b/i.test(cmd)) return true;
 
   const roots = [opts.tmpdir || os.tmpdir(), opts.scratchpad];
-  const scan = cmd.replace(NOISE_REDIR, ' ');
+  // A JS arrow inside a quoted Node expression isn't shell redirection.
+  // Still check the original expression for inline writes below.
+  let scan = cmd.replace(NOISE_REDIR, ' ').replace(/\bnode\s+-e\s+(?:"[^"]*"|'[^']*')/gi,
+    expression => expression.replace(/=>/g, '  '));
+  if (process.platform === 'win32') scan = scan.replace(/[12&]?>>?\s*\$null(?=\s|[;|&]|$)/gi, ' ');
   let m;
   REDIRECT.lastIndex = 0;
   // A redirect to a shell variable cannot be resolved here; when the command itself names the scratchpad

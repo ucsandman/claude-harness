@@ -60,9 +60,9 @@ const HANDS_ON = /\b(hands[- ]on|do (it|this|everything) yourself|fix (it|this|e
 const HANDS_OFF = /\b(delegate again|delegate-first again|hands off)\b/i;
 const MAX_MARK_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-const ROUTING = 'Route by complexity: spawn_agent agent_type "sonnet-implementer" (gpt-5.6-terra) for a scoped slice (one feature, one test file, a refactor inside named files, a review of one diff); "opus-owner" (gpt-5.6-sol) when the job spans many files, needs a root-cause hunt, touches auth/billing/migrations, or a terra attempt already failed; "haiku-scout" (gpt-5.6-luna) for greps, inventories, "where is X" and mechanical edits across files; "advisor" (astra) only for one focused architecture or security judgment, max 3 per session. Never spawn a bare astra worker.';
+const ROUTING = 'Route by complexity: spawn_agent agent_type "sonnet-implementer" for a scoped slice (one feature, one test file, a refactor inside named files, a review of one diff); "opus-owner" when the job spans many files, needs a root-cause hunt, touches auth/billing/migrations, or a terra attempt already failed; "haiku-scout" for greps, inventories, "where is X" and mechanical edits across files; "advisor" (astra) only for one focused architecture or security judgment, max 3 per session. Never spawn a bare astra worker.';
 
-const BRIEFING = `[codex-delegate-guard] This main loop runs on gpt-6-astra, the expensive rung. Delegate-first: hand every implementation, exploration and long-output job to a child and keep only the brief, the decisions, the review and the final answer here. ${ROUTING} Give a child a clean context (fork_turns "none") and a precise brief: files, acceptance criteria, the verify command; batch related small edits into one brief instead of one child per line. Collect with ONE wait_agent call, timeout_ms ${MIN_WAIT_MS} or more: every wait return is a full astra turn over the whole context (about 34k input tokens); three 10-second polls cost more than the child's whole job. Never poll, never run your own inventory commands before spawning when the child can do them. Enforced here: code-writing through the shell (redirects, heredocs, sed -i, tee, inline node/python writers) is denied outside ~/.claude, ~/.codex and temp; apply_patch is budgeted to ${PATCH_BUDGET} patches of <=${SMALL_PATCH_LINES} added lines per turn, so a fix-up stays here and a feature goes to a child. Override one shell command with \`# ASTRA_OK: <why>\` (logged). Wes saying "hands-on" in a prompt suspends the guard for the session; "delegate again" restores it.`;
+const BRIEFING = `[codex-delegate-guard] This main loop runs on Astra, the expensive rung. Delegate-first: hand every implementation, exploration and long-output job to a child and keep only the brief, the decisions, the review and the final answer here. ${ROUTING} Give a child a clean context (fork_turns "none") and a precise brief: files, acceptance criteria, the verify command; batch related small edits into one brief instead of one child per line. Collect with ONE wait_agent call, timeout_ms ${MIN_WAIT_MS} or more: every wait return is a full astra turn over the whole context (about 34k input tokens); three 10-second polls cost more than the child's whole job. Never poll, never run your own inventory commands before spawning when the child can do them. Enforced here: code-writing through the shell (redirects, heredocs, sed -i, tee, inline node/python writers) is denied outside ~/.claude, ~/.codex and temp; apply_patch is budgeted to ${PATCH_BUDGET} patches of <=${SMALL_PATCH_LINES} added lines per turn, so a fix-up stays here and a feature goes to a child. Override one shell command with \`# ASTRA_OK: <why>\` (logged). Wes saying "hands-on" in a prompt suspends the guard for the session; "delegate again" restores it.`;
 
 const DENY_PREFIX = '[codex-delegate-guard] Delegate-first: this main loop runs on astra. ' + ROUTING + ' Allowed here: reads, tests, lint, git, writes under ~/.claude, ~/.codex and temp. Shell override for a genuinely trivial command: append `# ASTRA_OK: <why>` (logged). Session off switch: CODEX_DELEGATE_GUARD=off.';
 
@@ -128,6 +128,10 @@ function isMutatingShell(command, cwd) {
 // --- decision ----------------------------------------------------------------
 
 function deny(payload, kind, detail, extra = '') {
+  if (payload.turn_id && !String(payload.session_id).startsWith('probe-')) {
+    const lesson = kind === 'deny-shell' ? 'delegate-shell' : kind === 'deny-patch' ? 'delegate-patch' : 'delegate-agent';
+    try { require('../lib/codex-feedback.cjs').record(lesson); } catch {}
+  }
   logEvent({ session_id: payload.session_id || null, turn_id: payload.turn_id || null, model: payload.model || null, tool_name: payload.tool_name, kind, detail: String(detail).slice(0, 160) });
   return {
     hookSpecificOutput: {
@@ -223,7 +227,7 @@ function briefOnce(payload) {
       if (Date.now() - fs.statSync(fp).mtimeMs > MAX_MARK_AGE_MS) fs.unlinkSync(fp);
     }
   } catch (_) {}
-  return BRIEFING;
+  return /^gpt-[\d.]+-astra$/.test(payload.model) ? BRIEFING.replace('on Astra,', 'on ' + payload.model + ',') : BRIEFING;
 }
 
 function context(event, text) {

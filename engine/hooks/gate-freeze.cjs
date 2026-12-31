@@ -78,6 +78,7 @@ if (require.main === module) {
   try { input = JSON.parse(fs.readFileSync(0, 'utf8')); } catch { process.exit(0); }
   let reason = null;
   try { reason = judge(input); } catch (e) { log('error', e.message); process.exit(0); }
+  try { if (reason && input.turn_id) require('./lib/codex-feedback.cjs').record('gate'); } catch {}
   if (reason) { log('deny', `${input.tool_name} ${JSON.stringify(input.tool_input || {}).slice(0, 200)}`); deny(reason); }
   process.exit(0);
 }

@@ -38,11 +38,24 @@ Codex runs the shared guards from generated hooks in `~/.codex/config.toml`. Thr
   shell classifier with the Fable guard (required from agnostic-ai). Overrides:
   `# ASTRA_OK: <why>`, "hands-on" in a prompt, `CODEX_DELEGATE_GUARD=off`.
   Log `~/.agnostic/codex-delegate-guard.jsonl`, `--report`. Probe:
-  `node hooks/tests/codex-delegate-guard-probe.cjs` (25 checks, pass and fail both).
+  `node engine/hooks/tests/codex-delegate-guard-probe.cjs` (29 checks, pass and fail both).
   Born 2026-09-05: 224 sessions, 33,407 shell calls, zero spawns since June.
-- `hooks/codex-memory-inject.cjs` — SessionStart. Injects the project map, the named
+- `hooks/codex-memory-inject.cjs` — SessionStart. Loads `~/.codex/feedback.md` first, then the project map, the named
   facts under `~/.agents/memory`, and `MEMORY.md` for the cwd's Claude project slug,
   using regular Markdown files contained within the memory roots.
+
+## Learning from a blocked action
+
+The generated Codex instructions require reading feedback before planning or using tools.
+The local guards record a short situation and safer action at denial time, once per
+lesson. Only reviewed text from `engine/hooks/lib/codex-feedback.cjs` is written.
+The recorder never copies payloads, paths or denial messages. For an uncovered
+hook or a new cause, the agent adds a sanitized note after checking the file.
+Lessons cannot grant permission. A recording failure leaves the guard decision intact.
+
+Startup includes up to 6,000 characters. The agent reads the file directly if the
+copy is missing or truncated. Keep the file under 64 KiB. Symlinks and hard links
+are rejected. Run `node --test engine/hooks/tests/codex-feedback.test.cjs` to check it.
 
 `secret-guard.cjs` scans patch additions and move destinations. Placeholder matches
 do not suppress later credential matches. `rm-guard.cjs` checks patch deletions.
@@ -53,8 +66,10 @@ Codex can load both `hooks.json` and `config.toml`. The imported copy of
 `gate-freeze.cjs` lacks its repository-relative dependency. Raw `rtk hook claude`
 can also request a rewrite without the permission decision Codex requires.
 The port disables those two imports only when the corresponding script exists
-and the generated matcher covers the imported tools. It retains the original
-trust records and leaves custom commands alone.
+and the generated matcher covers the imported tools. It also checks other imported
+PreToolUse scripts for identical source, allowing the live copy to include feedback
+recording. One command can otherwise produce two identical warnings. The port
+retains the original trust records and leaves custom commands alone.
 
 On Windows, Impeccable can pass a POSIX command to PowerShell. The optional
 [private overlay](private-overlay.md) selects the reviewed Windows launcher.

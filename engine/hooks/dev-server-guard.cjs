@@ -75,6 +75,7 @@ function deny(reason) {
   if (!DEV_SERVER_RE.test(cmd)) process.exit(0);
 
   if (PIPE_TRUNC_RE.test(cmd)) {
+    try { if (input.turn_id) require('./lib/codex-feedback.cjs').record('dev-server'); } catch {}
     deny(
       'dev-server-guard: piping a dev server through head/tail detaches its output without ' +
         'stopping it (this orphaned a server on 2026-07-30 and nearly exhausted RAM). ' +
@@ -84,6 +85,7 @@ function deny(reason) {
   }
 
   if (ti.run_in_background === true && !cmd.includes(MARKER)) {
+    try { if (input.turn_id) require('./lib/codex-feedback.cjs').record('dev-server'); } catch {}
     deny(
       'dev-server-guard: backgrounding a dev server without a teardown contract is blocked ' +
         '(a background-and-forget dev server leaked 663 tsserver children on 2026-07-30). ' +

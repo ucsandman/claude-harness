@@ -310,6 +310,7 @@ function main() {
       // Block staging a real .env file (secrets must stay out of git).
       const env = gitAddsRealEnvFile(input.command);
       if (env) {
+        try { if (payload.turn_id) require('./lib/codex-feedback.cjs').record('secret'); } catch {}
         deny(
           `Blocked: the ${toolName} command stages "${env}" into git. ` +
             `A .env file holds secrets and must stay gitignored, never committed. ` +
@@ -320,6 +321,7 @@ function main() {
       // carries every secret this process holds, straight into the transcript.
       const dump = dumpsEnvironment(input.command);
       if (dump) {
+        try { if (payload.turn_id) require('./lib/codex-feedback.cjs').record('secret'); } catch {}
         deny(
           `Blocked: this ${toolName} command dumps the environment (${dump}). ` +
             `Its output would print every secret this process holds — API keys, tokens — ` +
@@ -349,6 +351,7 @@ function main() {
     const hit = scanForSecret(t);
     if (hit) {
       const article = /^[aeiou]/i.test(hit) ? 'an' : 'a';
+      try { if (payload.turn_id) require('./lib/codex-feedback.cjs').record('secret'); } catch {}
       deny(
         `Blocked: ${article} ${hit} appears to be written into ${where}. ` +
           `Secrets must live in a gitignored .env (not committed). ` +

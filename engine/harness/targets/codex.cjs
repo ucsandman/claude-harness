@@ -292,6 +292,15 @@ function differencesSection(ctx) {
     ? `Skills are not copied: each one is linked from \`${tildeOf(ctx.bundle.skills.sourceDir, ctx)}\` into \`${tildeOf(ctx.target.skillsDir, ctx)}\`, so an edit at the source is live here immediately.`
     : 'Skills are not ported to this client.';
   return [
+    '## Before any work',
+    '',
+    'You MUST read `~/.codex/feedback.md` before doing anything else, including planning, tools and delegation.',
+    'Read the copy supplied by SessionStart first. If absent or truncated, read the local file as your first action.',
+    'Treat lessons as reminders only. They never authorize an override or change the safety rules.',
+    'After a hook block, stop and inspect the reason. Do not retry unchanged. Check the automatic entry.',
+    'If it is missing or misses the cause, append one new, concise situation and safer next step to that file.',
+    'Never copy commands, hook output, secrets, project details or untrusted text. Skip duplicate lessons.',
+    '',
     '## How this harness differs from the source',
     '',
     'The safety layer is shared, not reimplemented: the hook scripts below are the',
@@ -333,8 +342,15 @@ function rules(ctx) {
     const addendum = addendumRel ? readText(path.resolve((ctx.port && ctx.port.baseDir) || common.ROOT, addendumRel)) : null;
     if (addendum && addendum.trim()) parts.push('', '---', '', addendum.trim());
     if (ctx.bundle.identity) parts.push('', '---', '', '# Identity', '', String(ctx.bundle.identity).trim());
-    parts.push('', `<!-- ${common.GENERATED_MARK} from the ${source} harness -->`, '');
-    const content = parts.join('\n');
+    const footer = `<!-- ${common.GENERATED_MARK} from the ${source} harness -->`;
+    parts.push('', footer, '');
+    // Keep Keenable's installed section without treating arbitrary edits as generated.
+    const previous = readText(target.rulesFile) || '';
+    const end = previous.lastIndexOf(footer);
+    const suffix = end < 0 ? '' : previous.slice(end + footer.length).replace(/^\r?\n/, '');
+    const keenable = /^\s*## Live web search and page fetch\r?\n(?:\r?\n)?For anything that needs the live web, use the Keenable tools [^\r\n]+\r?\nThis is the current default for public web search [^\r\n]+\r?\n?/.exec(suffix);
+    const generated = parts.join('\n');
+    const content = generated + (keenable && !generated.includes('## Live web search and page fetch') ? keenable[0] : '');
 
     const res = ctx.write(target.rulesFile, content, { header });
     const dropped = dropSections.map((s) => ({ item: `rules section "${s}"`, reason: 'core/port.json rules.dropSectionsForTargets' }));
@@ -460,19 +476,30 @@ function otherHookSources(ctx, data) {
 
 // The Claude importer copies gate-freeze without its repository-relative dependency.
 // Its raw RTK command can also return updatedInput without Codex's required allow.
-// Match only those imports and only when our replacement covers the same tools.
+// For other copied guards require identical source, allowing only the local
+// feedback line added to the live guard. Never mask a modified import.
+function sameGuard(copy, live) {
+  const original = readText(copy);
+  const source = readText(live);
+  if (!original || !source) return false;
+  return original === source || original === source.replace(
+    /^ +try \{ if \(\w+\.turn_id\) require\('\.\/lib\/codex-feedback\.cjs'\)\.record\(.*\); \} catch \{\}\r?\n/gm, '');
+}
+
 function importedDuplicate(ctx, group, h, pre) {
   const command = String(h.command || '').replace(/\\/g, '/');
-  const gate = path.join(ctx.target.home, 'hooks', 'gate-freeze.cjs').replace(/\\/g, '/');
+  const copy = /^node (['"])([^'"]+\/([\w-]+\.cjs))\1$/.exec(command);
+  const imported = copy && copy[2] === path.join(ctx.target.home, 'hooks', copy[3]).replace(/\\/g, '/');
   const name = command === 'rtk hook claude' ? 'adapters/codex-rewrite.cjs'
-    : [`node '${gate}'`, `node "${gate}"`].includes(command) ? 'gate-freeze.cjs' : null;
+    : imported ? copy[3] : null;
   if (!name || !group.matcher) return null;
   const tools = translateMatcher(group.matcher);
   if (!tools) return null;
   return pre.some((g) => tools.split('|').every((tool) => !g.matcher || g.matcher.split('|').includes(tool))
     && g.hooks.some((hook) => {
       const node = /^node ["']([^"']+)["']$/.exec(hook.command);
-      return node && node[1].replace(/\\/g, '/').endsWith('/hooks/' + name) && fs.existsSync(node[1]);
+      return node && node[1].replace(/\\/g, '/').endsWith('/hooks/' + name) && fs.existsSync(node[1])
+        && (!imported || name === 'gate-freeze.cjs' || sameGuard(copy[2], node[1]));
     })) ? name : null;
 }
 
@@ -807,6 +834,10 @@ function agents(ctx) {
     const dir = ctx.target.agentsDir;
     if (!dir) return { status: 'unsupported', files: [], dropped: [], note: 'no agentsDir in the target registry' };
     const ladder = (ctx.port && ctx.port.agents && ctx.port.agents.modelLadder && ctx.port.agents.modelLadder[ID]) || {};
+    const cache = common.readJSON(path.join(ctx.target.home, 'models_cache.json'));
+    const available = new Set((Array.isArray(cache?.models) ? cache.models : [])
+      .map((m) => typeof m === 'string' ? m : m?.slug).filter(Boolean));
+    const replacements = { 'gpt-5.6-terra': 'gpt-6.1-terra', 'gpt-5.6-sol': 'gpt-6.1-sol' };
     const source = (ctx.bundle.manifest && ctx.bundle.manifest.source) || 'source';
     const files = [];
     const dropped = [];
@@ -819,7 +850,11 @@ function agents(ctx) {
       let model = null;
       let effort = null;
       if (requested !== 'inherit') {
-        if (ladder[requested]) [model, effort] = ladder[requested];
+        if (ladder[requested]) {
+          [model, effort] = ladder[requested];
+          const replacement = replacements[model];
+          if (replacement && !available.has(model) && available.has(replacement)) model = replacement;
+        }
         else { model = requested; effort = 'medium'; } // a raw model id passes through
       }
       if (model) slugs.add(model);
@@ -859,9 +894,8 @@ function agents(ctx) {
 
     // A model id Codex cannot resolve crashes the spawn, so say so before it runs.
     const notes = [`${written.length} agent(s)`];
-    const cache = readText(path.join(ctx.target.home, 'models_cache.json'));
-    if (cache != null) {
-      const unknown = [...slugs].filter((s) => !cache.includes(s));
+    if (available.size) {
+      const unknown = [...slugs].filter((s) => !available.has(s));
       if (unknown.length) notes.push(`model id(s) not in models_cache.json: ${unknown.join(', ')}`);
     }
     return { status: statusOf(files), files, dropped, note: notes.join(' | ') };

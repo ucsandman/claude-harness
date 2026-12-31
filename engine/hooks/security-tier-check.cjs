@@ -50,6 +50,7 @@ for (const tierKey of tierKeys) {
     try {
       const re = new RegExp(patStr, 'i');
       if (re.test(cmd)) {
+        try { if (evt.turn_id) require('./lib/codex-feedback.cjs').record('security-tier'); } catch {}
         const reason = `[Security Tier ${tierKey}: ${tier.name}] ${tier.description}. Command matches blocked pattern: ${patStr}`;
         const output = {
           hookSpecificOutput: {

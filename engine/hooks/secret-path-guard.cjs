@@ -123,6 +123,7 @@ if (require.main === module) {
     try {
       const payload = buffer.trim() ? JSON.parse(buffer) : {};
       const output = handlePayload(payload);
+      try { if (isDeny(output) && payload.turn_id) require('./lib/codex-feedback.cjs').record('secret'); } catch {}
       process.stdout.write(JSON.stringify(formatHookOutput(normalizePayload(payload).client, output)) + '\n');
       if (isDeny(output)) process.stderr.write((output.reason || 'Action denied by safety policy.') + '\n');
       process.exit(isDeny(output) ? 2 : 0);

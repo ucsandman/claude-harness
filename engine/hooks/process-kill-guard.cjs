@@ -103,6 +103,7 @@ function deny(reason) {
 
   for (const rule of DENY_RULES) {
     if (rule.re.test(cmd)) {
+      try { if (input.turn_id) require('./lib/codex-feedback.cjs').record('process-kill'); } catch {}
       deny(
         `process-kill-guard: blocked ${rule.what} — it matches by name, so it cannot tell your ` +
           `process from one the user is using. On 2026-08-12 exactly this killed a real Notepad ` +

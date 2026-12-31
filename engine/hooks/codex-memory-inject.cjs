@@ -76,6 +76,10 @@ function main() {
   const cwd = evt.cwd || process.cwd();
 
   const parts = [];
+  try {
+    const feedback = require('./lib/codex-feedback.cjs').readFeedback();
+    if (feedback) parts.push('# Local feedback (~/.codex/feedback.md) — read first, lessons only', feedback, '');
+  } catch { /* An unavailable feedback file must not suppress project memory. */ }
   parts.push(
     '# Shared memory (same files Claude Code reads and writes; not a copy)',
     'Identity and the user profile are already in AGENTS.md. Below is the memory that lives outside it.'

@@ -161,6 +161,7 @@ async function main() {
   const bad = results.filter((r) => r.verdict !== 'OK');
   log(bad.length ? 'deny' : 'ok', results.map((r) => `${r.registry}:${r.name}=${r.verdict}${r.cached ? '(cached)' : ''}`).join(' '));
   if (!bad.length) return;
+  try { if (input.turn_id) require('./lib/codex-feedback.cjs').record('slopsquat'); } catch {}
   const lines = bad.map((r) => `  ${r.verdict.padEnd(10)} ${r.registry}:${r.name}${r.detail ? ` (${r.detail})` : ''}  ${r.url}`);
   deny(`[slopsquat-guard] a package name is not verified on its registry:\n${lines.join('\n')}\nNOT FOUND is the hallucinated-name case: search the registry for the real package before retrying. STALE (no publish in ${STALE_DAYS / 365 | 0} years) and BRAND NEW (under ${NEW_DAYS} days old) need a reason. UNVERIFIED means the registry did not answer; retry, or check by hand. After checking, append \`# PKG_OK: <why>\` to this exact command (logged).`);
 }
