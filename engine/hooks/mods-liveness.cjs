@@ -25,6 +25,9 @@ function main() {
   try { data = JSON.parse(fs.readFileSync(0, 'utf8')); } catch (_) { return; }
   const sid = String(data.session_id || '').trim();
   if (!sid) return;
+  // Codex has no Function Hooks runtime, so no heartbeat can exist there; its classic guards enforce.
+  // Same turn_id test as universal-adapter.cjs, plus the transcript path for payloads without one.
+  if (data.turn_id || /[\\/]\.codex[\\/]/.test(String(data.transcript_path || ''))) return;
   const marker = path.join(STATE, 'liveness', sid + '.seen');
   try { if (fs.existsSync(marker)) return; fs.mkdirSync(path.dirname(marker), { recursive: true }); fs.writeFileSync(marker, '1'); } catch (_) { return; }
 
