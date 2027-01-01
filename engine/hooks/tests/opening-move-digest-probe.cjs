@@ -372,6 +372,21 @@ try {
     return 'live holder kept, dead holder taken over, a foreign lock left';
   });
 
+  kase('o', 'lock handoff: a session child whose parent is not the brief adopts a live lock only when OPENING_MOVE_LOCK_PID names its holder', () => {
+    const holder = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore', windowsHide: true });
+    try {
+      const go = (lockPid) => {
+        const h = newHome();
+        const lock = path.join(stateDir(h), 'digest.lock');
+        fs.writeFileSync(lock, JSON.stringify({ pid: holder.pid, ts: iso(-1e3) }));
+        const r = run(h, { OPENING_MOVE_ONLY: 'learning', OPENING_MOVE_FROM: 'session', OPENING_MOVE_LOCK_PID: String(lockPid) });
+        return [!!r.d.ts, fs.existsSync(lock)];
+      };
+      assert.deepStrictEqual(go(holder.pid), [true, false], 'the named holder: the run adopts the lock, writes a digest and removes the lock');
+      assert.deepStrictEqual(go(holder.pid + 1), [false, true], 'another pid: the run defers and leaves the lock');
+    } finally { try { holder.kill(); } catch (_) {} }
+  });
+
   kase('n', 'L2: a fresh artifact whose task last result is non-zero is red; 0, running (267009) and not yet run (267011) are not; prompt-dispatch.jsonl absent fails hookErrors instead of reading 0 errors', () => {
     const rows = [{ name: 'DailyDistill', state: 'fresh', path: '<repo>/storage/daily-distill.log', file: path.join(TMP, 'daily-distill.log'), maxAgeH: 26, ageMs: 3600e3 }];
     const red = (lr) => mod.jobReds(rows, { DailyDistill: { state: 'registered', lastResult: lr } }).map((x) => x.text);

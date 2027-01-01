@@ -39,7 +39,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { execFile, spawn } = require('child_process');
+const { execFile, spawn, spawnSync } = require('child_process');
 const { isMachineTurn } = require('./wakeup-guard.cjs');
 
 const HOME = process.env.USERPROFILE || os.homedir();
@@ -738,9 +738,38 @@ function takeLock(pid, now = Date.now()) {
   const back = readJson(P.lock, null);
   return !!back && Number(back.pid) === pid; // two takeovers of one stale lock: the last writer wins, the other backs off
 }
+// What a WMI-started refresh gets: paths and this hook's own settings, never a token (gh reads its keyring).
+const LAUNCH_ENV = ['PATH', 'PATHEXT', 'SystemRoot', 'SystemDrive', 'windir', 'ComSpec', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'HOMEDRIVE', 'HOMEPATH', 'USERNAME', 'USERDOMAIN', 'COMPUTERNAME', 'APPDATA', 'LOCALAPPDATA', 'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)', 'AGNOSTIC_STORAGE', 'CLAUDE_CONFIG_DIR', 'OPENING_MOVE_ROOT', 'OPENING_MOVE_ONLY', 'OPENING_MOVE_REPAIR', 'OPENING_MOVE_FROM', 'OPENING_MOVE_SPAWNER', 'OPENING_MOVE_LOCK_PID'];
+const LAUNCH_TIMEOUT_MS = 2500; // main() gives up at 4.5 s: a slow launch must not cost the brief
+const LAUNCH_PS = [
+  "$ErrorActionPreference = 'Stop'",
+  "$vars = $env:OPENING_MOVE_LAUNCH_ENV -split ',' | ForEach-Object { $v = [Environment]::GetEnvironmentVariable($_); if ($null -ne $v) { \"$_=$v\" } }",
+  '$si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0; EnvironmentVariables = [string[]]$vars }',
+  '$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:OPENING_MOVE_LAUNCH_CMD; ProcessStartupInformation = $si }',
+  'if ($r.ReturnValue -ne 0) { exit 1 }',
+  '[Console]::Out.Write($r.ProcessId)',
+].join('; ');
+/**
+ * Start the job so it outlives this hook; its pid, or 0. On Windows, Claude Code runs a hook in a job object
+ * and kills what is left in it when the hook exits, detached or not, so WMI starts the process outside it.
+ */
+function launchJob(job, env) {
+  if (process.platform !== 'win32') {
+    const child = spawn(process.execPath, [job], { detached: true, stdio: 'ignore', env });
+    child.on('error', () => {});
+    child.unref();
+    return child.pid || 0;
+  }
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', LAUNCH_PS], {
+    encoding: 'utf8', windowsHide: true, timeout: LAUNCH_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'],
+    env: { ...env, OPENING_MOVE_LAUNCH_ENV: LAUNCH_ENV.join(','), OPENING_MOVE_LAUNCH_CMD: `"${process.execPath}" "${job}"` },
+  });
+  return r.status === 0 ? Number(r.stdout) || 0 : 0;
+}
 /**
  * Start a detached digest run (OPENING_MOVE_FROM=session, OPENING_MOVE_SPAWNER=this repo's key, '' in
- * fleet mode) behind digest.lock ({pid, ts}); of two sessions starting together only one spawns.
+ * fleet mode) behind digest.lock ({pid, ts}); of two sessions starting together only one spawns. The run may
+ * look at the lock before its own pid is in it, so OPENING_MOVE_LOCK_PID names the holder it may adopt from.
  */
 function refreshDigest(env, now, spawner = '') {
   let job = env.OPENING_MOVE_DIGEST_JOB;
@@ -750,10 +779,9 @@ function refreshDigest(env, now, spawner = '') {
   if (!job || !fs.existsSync(job)) return 'refresh failed: job not found';
   if (!takeLock(process.pid, now)) return 'refresh running';
   try {
-    const child = spawn(process.execPath, [job], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...env, OPENING_MOVE_FROM: 'session', OPENING_MOVE_SPAWNER: String(spawner || '') } });
-    child.on('error', () => {});
-    child.unref();
-    writeJson(P.lock, { pid: child.pid || null, ts: new Date(now).toISOString() });
+    const pid = launchJob(job, { ...env, OPENING_MOVE_FROM: 'session', OPENING_MOVE_SPAWNER: String(spawner || ''), OPENING_MOVE_LOCK_PID: String(process.pid) });
+    if (!pid) throw new Error('not started');
+    writeJson(P.lock, { pid, ts: new Date(now).toISOString() });
     return 'refresh started';
   } catch (_) {
     try { fs.unlinkSync(P.lock); } catch (_) {}

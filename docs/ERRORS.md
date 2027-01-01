@@ -1,5 +1,22 @@
 # Errors and lessons
 
+## 2027-01-01 - The brief said "refresh started" and the refresh was already dead
+
+- **Symptom:** a session brief showed `mirror-current FAIL` 15 minutes after the
+  mirror was pushed. Its digest was 3 h old, "refresh started", and four minutes
+  later `digest.lock` named a dead pid and `digest.json` had not changed.
+- **Root cause:** on Windows, Claude Code (2.1.358) kills every process a hook
+  started when the hook exits. `detached: true` plus `unref()` does not escape
+  it, nor does a grandchild or a hook that lingers 1.5 s. The refresh died before
+  its first line, so under this version no session-started refresh can finish.
+- **Fix:** `opening-move.cjs` `launchJob` starts it through WMI
+  (`Win32_Process.Create`) with a named list of paths and settings, no tokens;
+  `OPENING_MOVE_LOCK_PID` hands over the lock.
+- **Why the tests were green:** the probe ran the hook from a plain shell, where
+  a detached child survives. Case (w) now runs it in a kill-on-close job object.
+- **Lesson:** background work started from a hook is proven only from inside a
+  hook's process job. "Started" is not "ran": check what it was to write.
+
 ## 2026-12-29 - Codex could not run any command: two DashClaw hooks claimed the same action
 
 - **Symptom:** every Codex command, read-only ones included, was blocked with

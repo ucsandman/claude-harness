@@ -79,7 +79,9 @@ outside a git repo, or while a background task runs are skipped.
 The `OpeningMoveDigest` task runs it at 06:50; a brief whose digest is over 60
 min old spawns one detached refresh behind `digest.lock` (`{pid, ts}`: stale
 when the pid is dead or after 30 min, an empty lock after 10 min; unlinked only
-by its owner). Eight sources, each recorded with `ok` and `count`: doctor, guard
+by its owner). On Windows the brief starts it through WMI, because Claude Code
+kills whatever a hook spawned, `detached` or not, when the hook exits; a start
+that fails or takes over 2.5 s reads `refresh failed: spawn`. Eight sources, each recorded with `ok` and `count`: doctor, guard
 canary, job contracts, repos (gitradar), ci (`gh run list`, session runs only,
 rows stamped `fetchedAt`), hook errors, learning, fixture. Red items are
 templated (`<job>: <file> <n> d old (limit <h> h), last result <code>.`,

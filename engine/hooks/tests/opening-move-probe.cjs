@@ -520,6 +520,40 @@ try {
     return `${afterFresh.length} refreshes in 8 starts`;
   });
 
+  // Claude Code runs a hook in a job object and kills what is left in it when the hook exits; detached does
+  // not leave the job. The launcher below puts itself in such a job, runs the hook, and exits.
+  if (process.platform === 'win32') kase('w', 'the refresh outlives a hook whose job object is killed on close, and digest.lock names the refresh', () => {
+    const dir = mkRepo('fx-job');
+    const mark = path.join(TMP, 'job-mark.log');
+    const job = path.join(TMP, 'digest-slow.cjs');
+    fs.writeFileSync(job, `'use strict';\nconst w = (m) => require('fs').appendFileSync(${JSON.stringify(mark)}, m + ' ' + process.pid + ' ' + process.env.OPENING_MOVE_FROM + '\\n');\nw('start');\nsetTimeout(() => w('done'), 2000);\n`);
+    const payload = path.join(TMP, 'job-payload.json');
+    fs.writeFileSync(payload, JSON.stringify(ss(dir, 'sw1')));
+    const ps1 = path.join(TMP, 'in-job.ps1');
+    fs.writeFileSync(ps1, [
+      "$k = Add-Type -PassThru -Name K -Namespace Probe -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern IntPtr CreateJobObject(IntPtr a, string n); [DllImport(\"kernel32.dll\")] public static extern bool SetInformationJobObject(IntPtr j, int c, byte[] i, int l); [DllImport(\"kernel32.dll\")] public static extern bool AssignProcessToJobObject(IntPtr j, IntPtr p); [DllImport(\"kernel32.dll\")] public static extern IntPtr GetCurrentProcess();'",
+      '$j = $k::CreateJobObject([IntPtr]::Zero, $null)',
+      '$i = New-Object byte[] 144; $i[17] = 0x20 # JOBOBJECT_EXTENDED_LIMIT_INFORMATION (x64), LimitFlags = KILL_ON_JOB_CLOSE',
+      'if (-not $k::SetInformationJobObject($j, 9, $i, 144)) { exit 21 }',
+      'if (-not $k::AssignProcessToJobObject($j, $k::GetCurrentProcess())) { exit 22 }',
+      'Get-Content -Raw -LiteralPath $args[0] | & $args[1] $args[2]',
+      'exit 0',
+    ].join('\r\n'));
+    clearDigest();
+    plantDigest({ ts: iso(-74 * 60e3) });
+    const r = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, payload, process.execPath, HOOK], { env: cleanEnv({ CLAUDE_CODE_ENTRYPOINT: 'cli', OPENING_MOVE_DIGEST_JOB: job }), encoding: 'utf8', timeout: 30000, windowsHide: true });
+    let lock = {};
+    try { lock = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8')); } catch (_) {}
+    const read = () => { try { return fs.readFileSync(mark, 'utf8'); } catch (_) { return ''; } };
+    const end = Date.now() + 5000;
+    while (!/done/.test(read()) && Date.now() < end) sleep(100);
+    clearDigest();
+    assert.ok(/refresh started/.test(r.stdout), 'the hook ran in the job: ' + r.status + ' ' + (r.stdout + r.stderr).slice(0, 200));
+    const m = /^start (\d+) session\r?\ndone \1 session/.exec(read());
+    assert.ok(m, 'the refresh was killed with the hook: ' + JSON.stringify(read()));
+    assert.strictEqual(String(lock.pid), m[1], 'digest.lock names the refresh');
+  });
+
   kase('s', 'head and clean lines follow the digest sources: a skipped ci reads "7 of 8 sources, ci skipped"; a fixture source that failed reads UNVERIFIED even beside a stored 5 of 5', () => {
     const dir = mkRepo('fx-sources');
     const srcs = Object.fromEntries(SRC8.map((n) => [n, { ok: true, count: 1, ms: 1 }]));

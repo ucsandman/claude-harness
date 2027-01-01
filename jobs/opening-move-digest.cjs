@@ -666,12 +666,13 @@ function summary(d) {
 
 /**
  * digest.lock for this run, by the brief's protocol (opening-move.cjs lockState/takeLock). A session child
- * adopts the lock its brief took (the brief's pid is this process's parent, then the brief rewrites it to
- * this pid); any run takes an absent or stale lock; a live holder means another run is going: false.
+ * adopts the lock its brief took (the brief's pid is OPENING_MOVE_LOCK_PID, or this process's parent when the
+ * dashboard spawned it; then the brief rewrites it to this pid); any run takes an absent or stale lock; a live
+ * holder means another run is going: false.
  */
 function acquireLock(from) {
   const cur = om.lockState();
-  if (from === 'session' && cur && (cur.pid === process.pid || cur.pid === process.ppid)) {
+  if (from === 'session' && cur && [process.pid, process.ppid, Number(process.env.OPENING_MOVE_LOCK_PID)].includes(cur.pid)) {
     try { writeJsonAtomic(P.lock, { pid: process.pid, ts: iso(Date.now()) }); return true; } catch (_) { return false; }
   }
   return om.takeLock(process.pid);
